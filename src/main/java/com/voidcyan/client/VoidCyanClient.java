@@ -768,6 +768,14 @@ public class VoidCyanClient implements ClientModInitializer {
    public static int chinaHatBlue = 0;
    public static boolean chinaHatFilled = false;
    public static float chinaHatSize = 1.0F;
+   public static boolean isPlayerEffectEnabled = false;
+   public static int playerEffectRed = 0;
+   public static int playerEffectGreen = 245;
+   public static int playerEffectBlue = 255;
+   public static float playerEffectSize = 2.2F;
+   public static float playerEffectSpin = 1.0F;
+   public static float playerEffectOpacity = 0.9F;
+   public static boolean playerEffectOthers = false;
    public static boolean isInvHighlightEnabled = false;
    public static String invHighlightItems = "minecraft:totem_of_undying";
    public static int invHighlightRed = 255;
@@ -996,6 +1004,9 @@ public class VoidCyanClient implements ClientModInitializer {
             break;
          case "China Hat":
             isChinaHatEnabled = !isChinaHatEnabled;
+            break;
+         case "Player Effect":
+            isPlayerEffectEnabled = !isPlayerEffectEnabled;
             break;
          case "Mouse Strokes":
             isMouseStrokesEnabled = !isMouseStrokesEnabled;
@@ -2185,6 +2196,14 @@ public class VoidCyanClient implements ClientModInitializer {
             chinaHatBlue = Integer.parseInt(props.getProperty("chinaHatBlue", "0"));
             chinaHatFilled = Boolean.parseBoolean(props.getProperty("chinaHatFilled", "false"));
             chinaHatSize = Float.parseFloat(props.getProperty("chinaHatSize", "1.0"));
+            isPlayerEffectEnabled = Boolean.parseBoolean(props.getProperty("isPlayerEffectEnabled", "false"));
+            playerEffectRed = Integer.parseInt(props.getProperty("playerEffectRed", "0"));
+            playerEffectGreen = Integer.parseInt(props.getProperty("playerEffectGreen", "245"));
+            playerEffectBlue = Integer.parseInt(props.getProperty("playerEffectBlue", "255"));
+            playerEffectSize = Float.parseFloat(props.getProperty("playerEffectSize", "2.2"));
+            playerEffectSpin = Float.parseFloat(props.getProperty("playerEffectSpin", "1.0"));
+            playerEffectOpacity = Float.parseFloat(props.getProperty("playerEffectOpacity", "0.9"));
+            playerEffectOthers = Boolean.parseBoolean(props.getProperty("playerEffectOthers", "false"));
             isInvHighlightEnabled = Boolean.parseBoolean(props.getProperty("isInvHighlightEnabled", "false"));
             invHighlightItems = props.getProperty("invHighlightItems", "minecraft:totem_of_undying");
             invHighlightRed = Integer.parseInt(props.getProperty("invHighlightRed", "255"));
@@ -2791,6 +2810,14 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("chinaHatBlue", String.valueOf(chinaHatBlue));
       props.setProperty("chinaHatFilled", String.valueOf(chinaHatFilled));
       props.setProperty("chinaHatSize", String.valueOf(chinaHatSize));
+      props.setProperty("isPlayerEffectEnabled", String.valueOf(isPlayerEffectEnabled));
+      props.setProperty("playerEffectRed", String.valueOf(playerEffectRed));
+      props.setProperty("playerEffectGreen", String.valueOf(playerEffectGreen));
+      props.setProperty("playerEffectBlue", String.valueOf(playerEffectBlue));
+      props.setProperty("playerEffectSize", String.valueOf(playerEffectSize));
+      props.setProperty("playerEffectSpin", String.valueOf(playerEffectSpin));
+      props.setProperty("playerEffectOpacity", String.valueOf(playerEffectOpacity));
+      props.setProperty("playerEffectOthers", String.valueOf(playerEffectOthers));
       props.setProperty("isInvHighlightEnabled", String.valueOf(isInvHighlightEnabled));
       props.setProperty("invHighlightItems", invHighlightItems != null ? invHighlightItems : "minecraft:totem_of_undying");
       props.setProperty("invHighlightRed", String.valueOf(invHighlightRed));
@@ -3046,6 +3073,10 @@ public class VoidCyanClient implements ClientModInitializer {
 
          if (isChinaHatEnabled) {
             ChinaHatRenderer.renderAll(context);
+         }
+
+         if (isPlayerEffectEnabled) {
+            com.voidcyan.client.module.PlayerEffectRenderer.renderAll(context);
          }
 
          if (isLogoutSpotsEnabled) {

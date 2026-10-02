@@ -1318,6 +1318,16 @@ public class ClickGuiScreen extends Screen {
       this.modules
          .add(
             new ClickGuiScreen.ModuleInfo(
+                  "Player Effect",
+                  () -> VoidCyanClient.isPlayerEffectEnabled = !VoidCyanClient.isPlayerEffectEnabled,
+                  VoidCyanClient.isPlayerEffectEnabled,
+                  () -> this.client.setScreen(new PlayerEffectSettingsScreen(this))
+               )
+               .desc("Renders a spinning magic circle under your feet")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
                   "Inv Highlight",
                   () -> VoidCyanClient.isInvHighlightEnabled = !VoidCyanClient.isInvHighlightEnabled,
                   VoidCyanClient.isInvHighlightEnabled,
@@ -1987,6 +1997,7 @@ public class ClickGuiScreen extends Screen {
          case "Peer Nick":
          case "Big Head":
          case "China Hat":
+         case "Player Effect":
             return "Player";
          default:
             return "HUD";
