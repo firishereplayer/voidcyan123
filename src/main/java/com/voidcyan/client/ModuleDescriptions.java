@@ -92,7 +92,7 @@ public final class ModuleDescriptions {
          MAP.put("Item Animations", "Old-style item swing animations");
          MAP.put("View Model", "Adjusts hand and item view model");
          MAP.put("China Hat", "Renders a conical hat on players");
-         MAP.put("Player Effect", "Renders a spinning magic circle under your feet");
+         MAP.put("Player Effect", "Ground circle, jump rings, hit particles and hit effects");
          MAP.put("Inv Highlight", "Highlights important items in inventory");
          MAP.put("Mouse Strokes", "Visualises left and right mouse clicks");
          MAP.put("Totem Pop Notifier", "Plays a sound when a totem is used");

@@ -365,16 +365,6 @@ public class ClickGuiScreen extends Screen {
       this.modules
          .add(
             new ClickGuiScreen.ModuleInfo(
-                  "Effects",
-                  () -> CritEffectsManager.enabled = !CritEffectsManager.enabled,
-                  CritEffectsManager.enabled,
-                  () -> this.client.setScreen(new EffectsSettingsScreen(this))
-               )
-               .desc("Crit/fight hit effects — previews in settings")
-         );
-      this.modules
-         .add(
-            new ClickGuiScreen.ModuleInfo(
                   "Stats HUD",
                   () -> VoidCyanClient.isStatsHudEnabled = !VoidCyanClient.isStatsHudEnabled,
                   VoidCyanClient.isStatsHudEnabled,
@@ -1323,7 +1313,7 @@ public class ClickGuiScreen extends Screen {
                   VoidCyanClient.isPlayerEffectEnabled,
                   () -> this.client.setScreen(new PlayerEffectSettingsScreen(this))
                )
-               .desc("Renders a spinning magic circle under your feet")
+               .desc("Ground circle, jump rings, hit particles and hit effects")
          );
       this.modules
          .add(
