@@ -15,6 +15,8 @@ public class CustomHitboxSettingsScreen extends BaseSettingsScreen {
       this.addIntSlider("Green", 0, 255, () -> VoidCyanClient.hitboxGreen, val -> VoidCyanClient.hitboxGreen = val);
       this.addIntSlider("Red", 0, 255, () -> VoidCyanClient.hitboxRed, val -> VoidCyanClient.hitboxRed = val);
       this.addSlider("Hitbox Thickness", 0.5F, 5.0F, () -> VoidCyanClient.hitboxThickness, val -> VoidCyanClient.hitboxThickness = val);
+      this.addBoolean("Corners Only", () -> VoidCyanClient.hitboxCornersOnly, val -> VoidCyanClient.hitboxCornersOnly = val);
+      this.addSlider("Corner Length", 0.1F, 0.5F, () -> VoidCyanClient.hitboxCornerLength, val -> VoidCyanClient.hitboxCornerLength = val);
       this.addBoolean("Hitbox Dynamic", () -> VoidCyanClient.isCustomHitboxDynamic, val -> VoidCyanClient.isCustomHitboxDynamic = val);
       this.addBoolean("Show Crystal Hitbox", () -> VoidCyanClient.hitboxShowCrystal, val -> VoidCyanClient.hitboxShowCrystal = val);
       this.addIntSlider("Crystal Blue", 0, 255, () -> VoidCyanClient.crystalHitboxBlue, val -> VoidCyanClient.crystalHitboxBlue = val);

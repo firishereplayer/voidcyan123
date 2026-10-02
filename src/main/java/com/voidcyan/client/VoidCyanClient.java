@@ -251,6 +251,8 @@ public class VoidCyanClient implements ClientModInitializer {
    private static int saveTicks = 0;
    public static boolean isCustomHitboxEnabled = false;
    public static boolean isCustomHitboxDynamic = false;
+   public static boolean hitboxCornersOnly = false;
+   public static float hitboxCornerLength = 0.25F;
    public static int hitboxRed = 255;
    public static int hitboxGreen = 0;
    public static int hitboxBlue = 0;
@@ -1633,6 +1635,8 @@ public class VoidCyanClient implements ClientModInitializer {
             damageColorAlpha = Integer.parseInt(props.getProperty("damageColorAlpha", "100"));
             damageColorDuration = Integer.parseInt(props.getProperty("damageColorDuration", "10"));
             isCustomHitboxDynamic = Boolean.parseBoolean(props.getProperty("isCustomHitboxDynamic", "false"));
+            hitboxCornersOnly = Boolean.parseBoolean(props.getProperty("hitboxCornersOnly", "false"));
+            hitboxCornerLength = Float.parseFloat(props.getProperty("hitboxCornerLength", "0.25"));
             hitboxRed = Integer.parseInt(props.getProperty("hitboxRed", "255"));
             hitboxGreen = Integer.parseInt(props.getProperty("hitboxGreen", "0"));
             hitboxBlue = Integer.parseInt(props.getProperty("hitboxBlue", "0"));
@@ -2551,6 +2555,8 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("sessionPlayTimeTicks", String.valueOf(sessionPlayTimeTicks));
       props.setProperty("isCustomHitboxEnabled", String.valueOf(isCustomHitboxEnabled));
       props.setProperty("isCustomHitboxDynamic", String.valueOf(isCustomHitboxDynamic));
+      props.setProperty("hitboxCornersOnly", String.valueOf(hitboxCornersOnly));
+      props.setProperty("hitboxCornerLength", String.valueOf(hitboxCornerLength));
       props.setProperty("hitboxRed", String.valueOf(hitboxRed));
       props.setProperty("hitboxGreen", String.valueOf(hitboxGreen));
       props.setProperty("hitboxBlue", String.valueOf(hitboxBlue));
