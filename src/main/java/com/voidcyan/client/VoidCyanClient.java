@@ -776,6 +776,8 @@ public class VoidCyanClient implements ClientModInitializer {
    public static float playerEffectSpin = 1.0F;
    public static float playerEffectOpacity = 0.9F;
    public static boolean playerEffectOthers = false;
+   public static int playerEffectStyle = 0;
+   public static boolean playerEffectUseTheme = true;
    public static boolean isInvHighlightEnabled = false;
    public static String invHighlightItems = "minecraft:totem_of_undying";
    public static int invHighlightRed = 255;
@@ -2204,6 +2206,8 @@ public class VoidCyanClient implements ClientModInitializer {
             playerEffectSpin = Float.parseFloat(props.getProperty("playerEffectSpin", "1.0"));
             playerEffectOpacity = Float.parseFloat(props.getProperty("playerEffectOpacity", "0.9"));
             playerEffectOthers = Boolean.parseBoolean(props.getProperty("playerEffectOthers", "false"));
+            playerEffectStyle = Integer.parseInt(props.getProperty("playerEffectStyle", "0"));
+            playerEffectUseTheme = Boolean.parseBoolean(props.getProperty("playerEffectUseTheme", "true"));
             isInvHighlightEnabled = Boolean.parseBoolean(props.getProperty("isInvHighlightEnabled", "false"));
             invHighlightItems = props.getProperty("invHighlightItems", "minecraft:totem_of_undying");
             invHighlightRed = Integer.parseInt(props.getProperty("invHighlightRed", "255"));
@@ -2818,6 +2822,8 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("playerEffectSpin", String.valueOf(playerEffectSpin));
       props.setProperty("playerEffectOpacity", String.valueOf(playerEffectOpacity));
       props.setProperty("playerEffectOthers", String.valueOf(playerEffectOthers));
+      props.setProperty("playerEffectStyle", String.valueOf(playerEffectStyle));
+      props.setProperty("playerEffectUseTheme", String.valueOf(playerEffectUseTheme));
       props.setProperty("isInvHighlightEnabled", String.valueOf(isInvHighlightEnabled));
       props.setProperty("invHighlightItems", invHighlightItems != null ? invHighlightItems : "minecraft:totem_of_undying");
       props.setProperty("invHighlightRed", String.valueOf(invHighlightRed));

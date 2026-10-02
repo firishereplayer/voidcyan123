@@ -16,7 +16,12 @@ import org.joml.Quaternionf;
 
 /** Renders a slowly spinning magic circle flat on the ground under a player's feet. */
 public final class PlayerEffectRenderer {
-   private static final Identifier CIRCLE = Identifier.of("voidcyan", "textures/misc/magic_circle.png");
+   private static final Identifier[] CIRCLES = {
+      Identifier.of("voidcyan", "textures/misc/magic_circle.png"),
+      Identifier.of("voidcyan", "textures/misc/magic_circle_hex.png"),
+      Identifier.of("voidcyan", "textures/misc/magic_circle_ouro.png")
+   };
+   public static final String[] STYLE_NAMES = {"Arcane", "Hexagram", "Ouroboros"};
    private static final int FULL_BRIGHT = 15728880;
 
    private PlayerEffectRenderer() {
@@ -32,13 +37,16 @@ public final class PlayerEffectRenderer {
       float tickDelta = client.getRenderTickCounter().getTickProgress(false);
       float time = (client.world.getTime() + tickDelta) / 20.0F;
       float pulse = 0.88F + 0.12F * (float)Math.sin(time * 2.4F);
-      float r = VoidCyanClient.playerEffectRed / 255.0F;
-      float g = VoidCyanClient.playerEffectGreen / 255.0F;
-      float b = VoidCyanClient.playerEffectBlue / 255.0F;
+      int rgb = VoidCyanClient.playerEffectUseTheme
+         ? VoidCyanClient.getPrimaryColor()
+         : VoidCyanClient.playerEffectRed << 16 | VoidCyanClient.playerEffectGreen << 8 | VoidCyanClient.playerEffectBlue;
+      float r = (rgb >> 16 & 255) / 255.0F;
+      float g = (rgb >> 8 & 255) / 255.0F;
+      float b = (rgb & 255) / 255.0F;
       float a = Math.max(0.05F, Math.min(1.0F, VoidCyanClient.playerEffectOpacity)) * pulse;
       float half = Math.max(0.4F, VoidCyanClient.playerEffectSize) / 2.0F;
       float angle = time * VoidCyanClient.playerEffectSpin * 0.9F;
-      RenderLayer layer = RenderLayers.entityTranslucent(CIRCLE);
+      RenderLayer layer = RenderLayers.entityTranslucent(CIRCLES[Math.floorMod(VoidCyanClient.playerEffectStyle, CIRCLES.length)]);
       VertexConsumer vc = consumers.getBuffer(layer);
 
       for (PlayerEntity player : client.world.getPlayers()) {

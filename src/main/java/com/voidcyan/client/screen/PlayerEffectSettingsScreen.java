@@ -10,6 +10,8 @@ public class PlayerEffectSettingsScreen extends BaseSettingsScreen {
 
    @Override
    protected void buildSettings() {
+      this.addEnum("Style", com.voidcyan.client.module.PlayerEffectRenderer.STYLE_NAMES, () -> VoidCyanClient.playerEffectStyle, val -> VoidCyanClient.playerEffectStyle = val);
+      this.addBoolean("Use Theme Color", () -> VoidCyanClient.playerEffectUseTheme, val -> VoidCyanClient.playerEffectUseTheme = val);
       this.addColorPicker("Circle Color", () -> VoidCyanClient.playerEffectRed << 16 | VoidCyanClient.playerEffectGreen << 8 | VoidCyanClient.playerEffectBlue, rgb -> {
          VoidCyanClient.playerEffectRed = rgb >> 16 & 255;
          VoidCyanClient.playerEffectGreen = rgb >> 8 & 255;
