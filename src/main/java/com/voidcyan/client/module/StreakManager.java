@@ -20,7 +20,7 @@ import java.util.List;
 import net.minecraft.client.MinecraftClient;
 
 public class StreakManager {
-   private static final Path STREAKS_FILE = Path.of("config/voidcyan_streaks.json");
+   private static final Path STREAKS_FILE = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("voidcyan_streaks.json");
    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().registerTypeAdapter(LocalDate.class, new JsonSerializer<LocalDate>() {
       public JsonElement serialize(LocalDate src, Type typeOfSrc, JsonSerializationContext context) {
          return new JsonPrimitive(src.toString());
@@ -154,6 +154,13 @@ public class StreakManager {
          if (Files.exists(STREAKS_FILE)) {
             String json = Files.readString(STREAKS_FILE);
             StreakManager.StreakData data = (StreakManager.StreakData)GSON.fromJson(json, StreakManager.StreakData.class);
+            if (data != null && !com.voidcyan.client.util.StatsSeal.ok(sealText(data), data.seal)) {
+               // Edited by hand outside the game: start the streaks over
+               System.err.println("[VoidCyan] Streaks were edited by hand; they were reset.");
+               data = null;
+               streaks = new ArrayList<>();
+               VoidCyanClient.showNotification("Streaks were edited by hand, so they were reset");
+            }
             if (data != null) {
                streaks = data.streaks;
                lastLoginDate = data.lastLoginDate;
@@ -183,6 +190,7 @@ public class StreakManager {
          data.streaks = streaks;
          data.lastLoginDate = lastLoginDate;
          data.lastRecordedTimeMs = lastRecordedTimeMs;
+         data.seal = com.voidcyan.client.util.StatsSeal.of(sealText(data));
          String json = GSON.toJson(data);
          Files.writeString(STREAKS_FILE, json);
       } catch (Exception var2) {
@@ -214,6 +222,17 @@ public class StreakManager {
       List<StreakManager.Streak> streaks = new ArrayList<>();
       LocalDate lastLoginDate;
       long lastRecordedTimeMs = 0L;
+      /** Seal of everything above (see StatsSeal), so streaks edited by hand are noticed. */
+      String seal;
+   }
+
+   /** The text a streaks file is sealed over: the data without its seal. */
+   private static String sealText(StreakManager.StreakData data) {
+      String seal = data.seal;
+      data.seal = null;
+      String text = GSON.toJson(data);
+      data.seal = seal;
+      return text;
    }
 
    public static class StreakStats {

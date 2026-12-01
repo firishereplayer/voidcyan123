@@ -26,19 +26,18 @@ public final class EnemyCrucialsHudRenderer {
 
    private static void drawPlayer(DrawContext context, MinecraftClient client, PlayerEntity player, int y, int cyan) {
       int height = getPlayerHeight();
-      context.fill(0, y, 126, y + height, -1610612736);
-      context.fill(0, y, 126, y + 1, cyan);
-      context.fill(0, y + height - 1, 126, y + height, cyan);
-      context.fill(0, y + 1, 1, y + height - 1, cyan);
-      context.fill(125, y + 1, 126, y + height - 1, cyan);
+      HudPaint.panel(context, 0, y, 126, height, 8, HudPaint.panel(240), HudPaint.hairline(1.0F));
       String name = player.getName().getString();
 
-      while (client.textRenderer.getWidth(name) > 118 && name.length() > 1) {
+      while (client.textRenderer.getWidth(name) > 100 && name.length() > 1) {
          name = name.substring(0, name.length() - 1);
       }
 
-      context.drawTextWithShadow(client.textRenderer, name, 5, y + 4, -1);
-      int rowY = y + 17;
+      // Header like the menus' section titles: an accent dot, the name, a hairline under it
+      HudPaint.rect(context, 8, y + 9, 3, 3, 1, HudPaint.accent());
+      HudPaint.text(context, client.textRenderer, name, 16, y + 7, HudPaint.text(), true);
+      context.fill(8, y + 19, 118, y + 20, HudPaint.hairline(0.8F));
+      int rowY = y + 23;
       if (VoidCyanClient.targetHudShowEnemyPearls) {
          drawRow(context, client, Items.ENDER_PEARL, "Pearls", TargetHudRenderer.getTrackedItemCount(player, Items.ENDER_PEARL), rowY);
          rowY += 18;
@@ -119,11 +118,14 @@ public final class EnemyCrucialsHudRenderer {
          rows++;
       }
 
-      return Math.max(1, rows) * 18 + 20;
+      return Math.max(1, rows) * 18 + 26;
    }
 
+   /** Item, dimmed label, and the count on the right (dimmed at zero). */
    private static void drawRow(DrawContext context, MinecraftClient client, Item item, String label, int count, int y) {
-      context.drawItem(new ItemStack(item), 5, y);
-      context.drawTextWithShadow(client.textRenderer, label + ": " + count, 25, y + 4, -1);
+      context.drawItem(new ItemStack(item), 7, y);
+      HudPaint.text(context, client.textRenderer, label, 27, y + 4, HudPaint.muted(), true);
+      String n = String.valueOf(count);
+      HudPaint.text(context, client.textRenderer, n, 118 - client.textRenderer.getWidth(n), y + 4, count > 0 ? HudPaint.text() : HudPaint.muted(), true);
    }
 }

@@ -67,6 +67,77 @@ public class TargetHudRenderer {
       render(context, VoidCyanClient.targetHudX, VoidCyanClient.targetHudY, VoidCyanClient.targetHudScale);
    }
 
+   // ---- shared look (the settings windows': see HudPaint) ----
+
+   private static final int RED = 0xFFFF5A5A;
+   private static final int GOLD = 0xFFFFD166;
+   private static final char[][] HEART = {
+      ".##.##.".toCharArray(),
+      "#######".toCharArray(),
+      "#######".toCharArray(),
+      ".#####.".toCharArray(),
+      "..###..".toCharArray(),
+      "...#...".toCharArray()
+   };
+   /** The last target, so the card can fade out instead of vanishing. */
+   private static LivingEntity lastShown;
+
+   // Health on the cards eases toward the real value; a lighter "trail" waits a moment after a hit, then drains after it
+   private static int healthFor = Integer.MIN_VALUE;
+   private static float shownHealth, lagHealth, prevHealth;
+   private static long lagHoldUntil, lastHealthFrame;
+
+   private static void updateHealth(LivingEntity t) {
+      long now = System.currentTimeMillis();
+      float dt = lastHealthFrame == 0L ? 0.0F : Math.min(0.1F, (now - lastHealthFrame) / 1000.0F);
+      lastHealthFrame = now;
+      float h = Math.max(0.0F, t.getHealth());
+      if (t.getId() != healthFor) {
+         healthFor = t.getId();
+         shownHealth = lagHealth = prevHealth = h;
+         return;
+      }
+      if (h < prevHealth - 0.01F) lagHoldUntil = now + 450L;
+      prevHealth = h;
+      shownHealth += (h - shownHealth) * (1.0F - (float)Math.exp(-dt * 14.0F));
+      if (shownHealth > lagHealth) lagHealth = shownHealth;
+      else if (now > lagHoldUntil) lagHealth = Math.max(shownHealth, lagHealth - dt * Math.max(5.0F, (lagHealth - shownHealth) * 3.0F));
+   }
+
+   /** Green when healthy, through yellow, to red when low (soft tones that sit well on the dark panel). */
+   private static int healthColor(float pct) {
+      return pct > 0.5F ? HudPaint.mix(0xFFFFD166, 0xFF7EE2A0, (pct - 0.5F) * 2.0F) : HudPaint.mix(RED, 0xFFFFD166, pct * 2.0F);
+   }
+
+   private static String hp(float v) {
+      return Math.abs(v - Math.round(v)) < 0.05F ? String.valueOf(Math.round(v)) : String.format("%.1f", v);
+   }
+
+   /** Health bar: the health, then the damage trail, then the empty track, side by side. */
+   private static void healthBar(DrawContext c, int x, int y, int w, int h, float max, float a) {
+      float pct = Math.clamp(shownHealth / Math.max(1.0F, max), 0.0F, 1.0F);
+      float lag = Math.max(pct, Math.clamp(lagHealth / Math.max(1.0F, max), 0.0F, 1.0F));
+      HudPaint.bar(c, x, y, w, h, new float[]{pct, lag, 1.0F},
+         new int[]{HudPaint.alpha(healthColor(pct), a), HudPaint.alpha(HudPaint.text(), a * 0.55F), HudPaint.alpha(HudPaint.track(), a)});
+   }
+
+   private static int winChance(MinecraftClient client, LivingEntity target) {
+      float myScore = client.player.getHealth() + client.player.getArmor() * 4;
+      int myGapples = 0;
+      for (int i = 0; i < client.player.getInventory().size(); i++) {
+         ItemStack stack = client.player.getInventory().getStack(i);
+         if (stack.getItem() == Items.GOLDEN_APPLE || stack.getItem() == Items.ENCHANTED_GOLDEN_APPLE) myGapples += stack.getCount();
+      }
+      myScore += myGapples * 4;
+      float targetScore = target.getHealth() + target.getArmor() * 4;
+      int targetGapples = 0;
+      for (ItemStack hand : new ItemStack[]{target.getMainHandStack(), target.getOffHandStack()}) {
+         if (hand.getItem() == Items.GOLDEN_APPLE || hand.getItem() == Items.ENCHANTED_GOLDEN_APPLE) targetGapples += hand.getCount();
+      }
+      targetScore += targetGapples * 4;
+      return myScore + targetScore > 0.0F ? Math.round(myScore / (myScore + targetScore) * 100.0F) : 50;
+   }
+
    public static void renderAboveHead(DrawContext context) {
       if (!VoidCyanClient.isTargetHudEnabled) {
          return;
@@ -110,20 +181,11 @@ public class TargetHudRenderer {
       double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
       float baseScale = (float)Math.clamp(1.0 - (dist - 3.0) * 0.035, 0.45, 0.9);
       float scale = baseScale * VoidCyanClient.targetHudAboveHeadScale;
+      updateHealth(target);
 
-      String name = target.getName().getString();
-      int nameW = client.textRenderer.getWidth(name);
-      String distStr = (int)dist + "m";
-      int distW = client.textRenderer.getWidth(" " + distStr);
-
-      float health = target.getHealth();
-      float maxHealth = target.getMaxHealth();
-
-      int padX = 4;
-      int padY = 3;
-      int barH = 3;
-      int totalW = nameW + distW + padX * 2;
-      int totalH = padY + 9 + 2 + barH + padY;
+      String distStr = String.format("%.1fm", dist);
+      int totalW = miniWidth(target, distStr);
+      int totalH = MINI_H;
 
       int drawX = screenX - (int)(totalW * scale / 2f);
       int drawY = screenY - (int)(totalH * scale);
@@ -132,188 +194,207 @@ public class TargetHudRenderer {
       context.getMatrices().translate(drawX + totalW * scale / 2f, drawY + totalH * scale / 2f);
       context.getMatrices().scale(scale, scale);
       context.getMatrices().translate(-(totalW / 2f), -(totalH / 2f));
-
-      // Background: clean dark translucent pill matching screenshot
-      int bg = 0xB0000000;
-      context.fill(0, 0, totalW, totalH, bg);
-
-      // Name: white with shadow
-      context.drawTextWithShadow(client.textRenderer, name, padX, padY, 0xFFFFFFFF);
-
-      // Distance: muted gray with shadow right next to name like "Kara0541 4m"
-      context.drawTextWithShadow(client.textRenderer, " " + distStr, padX + nameW, padY, 0xFFAAAAAA);
-
-      // Health bar track
-      int barY = padY + 9 + 2;
-      int barW = totalW - padX * 2;
-      context.fill(padX, barY, padX + barW, barY + barH, 0x60000000);
-
-      // Health bar fill (yellow/green based on HP, matching screenshot)
-      float pct = Math.clamp(health / maxHealth, 0f, 1f);
-      int barColor;
-      if (pct > 0.65f) {
-         barColor = 0xFF55FF55; // green
-      } else if (pct > 0.25f) {
-         barColor = 0xFFFFFF55; // yellow like reference image
-      } else {
-         barColor = 0xFFFF5555; // red
-      }
-      int fillW = (int)(barW * pct);
-      if (fillW > 0) {
-         context.fill(padX, barY, padX + fillW, barY + barH, barColor);
-      }
-
+      drawMini(context, target, distStr);
       context.getMatrices().popMatrix();
    }
 
+   private static final int MINI_H = 30;
+   private static final int CARD_W = 160;
 
+   /** Width of the small card above the enemy's head. */
+   private static int miniWidth(LivingEntity target, String distStr) {
+      var tr = MinecraftClient.getInstance().textRenderer;
+      return Math.max(tr.getWidth(nicked(target.getName().getString())) + 8 + tr.getWidth(distStr), 72) + 12;
+   }
+
+   /** The small card above the enemy's head (name, distance, health), its top-left at 0, 0. */
+   private static void drawMini(DrawContext context, LivingEntity target, String distStr) {
+      var tr = MinecraftClient.getInstance().textRenderer;
+      String name = nicked(target.getName().getString());
+      String hpStr = hp(target.getHealth());
+      int distW = tr.getWidth(distStr);
+      int hpW = tr.getWidth(hpStr) + 10;
+      int pad = 6;
+      int totalW = miniWidth(target, distStr);
+
+      float hurt = target.hurtTime > 0 ? target.hurtTime / 10.0F : 0.0F;
+      HudPaint.panel(context, 0, 0, totalW, MINI_H, 6, HudPaint.panel(232), HudPaint.mix(HudPaint.hairline(1.0F), RED, hurt * 0.8F));
+      HudPaint.text(context, tr, name, pad, 6, HudPaint.text(), true);
+      HudPaint.text(context, tr, distStr, totalW - pad - distW, 6, HudPaint.muted(), true);
+
+      int hc = healthColor(target.getHealth() / Math.max(1.0F, target.getMaxHealth()));
+      healthBar(context, pad, 20, totalW - pad * 2 - hpW - 4, 4, target.getMaxHealth(), 1.0F);
+      com.voidcyan.client.screen.GuiStyle.glyph(context, totalW - pad - hpW, 19, 1, HEART, hc);
+      HudPaint.text(context, tr, hpStr, totalW - pad - hpW + 10, 18, HudPaint.text(), true);
+   }
+
+   // ---- preview (the settings screen draws the cards with you as the target) ----
+
+   private static final float PREVIEW_GAP = 8.0F;
+
+   /** Size the preview takes at full scale: the card, and the above-head card under it when that is on. */
+   public static int previewHeight() {
+      MinecraftClient client = MinecraftClient.getInstance();
+      int h = getHudHeight();
+      if (client.player != null && VoidCyanClient.targetHudAboveHead) h += (int)Math.ceil(PREVIEW_GAP + MINI_H * VoidCyanClient.targetHudAboveHeadScale);
+      return h;
+   }
+
+   /** Draws the preview centered in a row w wide, top at 0 (in the current matrices). */
+   public static void renderPreview(DrawContext context, int w) {
+      MinecraftClient client = MinecraftClient.getInstance();
+      if (client.player == null) {
+         var tr = client.textRenderer;
+         String s = "Join a world to see the preview";
+         HudPaint.text(context, tr, s, (w - tr.getWidth(s)) / 2, getHudHeight() / 2 - 4, HudPaint.muted(), true);
+         return;
+      }
+      LivingEntity t = client.player;
+      context.getMatrices().pushMatrix();
+      context.getMatrices().translate((w - CARD_W) / 2.0F, 0.0F);
+      drawCard(context, client, t, 1.0F, true, 0, 0, 1.0F, 1.0F);
+      context.getMatrices().popMatrix();
+      if (VoidCyanClient.targetHudAboveHead) {
+         String distStr = "3.0m";
+         float s = VoidCyanClient.targetHudAboveHeadScale;
+         int mw = miniWidth(t, distStr);
+         context.getMatrices().pushMatrix();
+         context.getMatrices().translate((w - mw * s) / 2.0F, getHudHeight() + PREVIEW_GAP);
+         context.getMatrices().scale(s, s);
+         drawMini(context, t, distStr);
+         context.getMatrices().popMatrix();
+      }
+   }
 
    public static void render(DrawContext context, int targetX, int targetY, float scale) {
       if (!VoidCyanClient.isTargetHudEnabled) {
          animProgress = 0.0F;
+         lastShown = null;
+         return;
+      }
+      MinecraftClient client = MinecraftClient.getInstance();
+      if (client.player == null || client.world == null) return;
+      LivingEntity target = getCurrentTarget();
+      if (target != null) {
+         lastShown = target;
+         animProgress = animProgress + (1.0F - animProgress) * 0.18F;
+         if (animProgress > 0.999F) animProgress = 1.0F;
       } else {
-         MinecraftClient client = MinecraftClient.getInstance();
-         if (client.player != null && client.world != null) {
-            LivingEntity target = getCurrentTarget();
-            boolean shouldShow = target != null;
-            if (shouldShow) {
-               animProgress = animProgress + (1.0F - animProgress) * 0.18F;
-               if (animProgress > 0.999F) {
-                  animProgress = 1.0F;
-               }
-            } else {
-               animProgress = animProgress - animProgress * 0.1F;
-               if (animProgress < 0.001F) {
-                  animProgress = 0.0F;
-               }
-            }
+         animProgress = animProgress - animProgress * 0.1F;
+         if (animProgress < 0.001F) animProgress = 0.0F;
+      }
+      LivingEntity t = target != null ? target : lastShown;
+      if (animProgress <= 0.0F || t == null) {
+         if (animProgress <= 0.0F) lastShown = null;
+         return;
+      }
 
-            if (!(animProgress <= 0.0F) && target != null) {
-               int width = 160;
-               int baseHeight = VoidCyanClient.targetHudShowArmor ? 55 : 45;
-               float eased = easeOutBack(animProgress);
-               float popScale = Math.max(0.001F, eased);
-               int alpha = (int)(animProgress * 255.0F);
-               alpha = Math.max(0, Math.min(255, alpha));
-               float cx = width / 2.0F;
-               float cy = baseHeight / 2.0F;
+      float popScale = Math.max(0.001F, easeOutBack(animProgress));
+      float a = Math.clamp(animProgress, 0.0F, 1.0F);
+      float cx = CARD_W / 2.0F;
+      float cy = getHudHeight() / 2.0F;
+      context.getMatrices().pushMatrix();
+      context.getMatrices().translate(cx, cy);
+      context.getMatrices().scale(popScale, popScale);
+      context.getMatrices().translate(-cx, -cy);
+      drawCard(context, client, t, a, false, targetX, targetY, scale, popScale);
+      context.getMatrices().popMatrix();
+   }
+
+   /**
+    * The card (panel, portrait, name, health, armor), top-left at 0, 0 of the current matrices. On the HUD the portrait
+    * is placed from targetX/Y, scale and popScale; in the preview it is placed through the matrices.
+    */
+   private static void drawCard(DrawContext context, MinecraftClient client, LivingEntity t, float a, boolean preview, int targetX, int targetY,
+      float scale, float popScale) {
+      var tr = client.textRenderer;
+      int width = CARD_W;
+      int height = getHudHeight();
+      float cx = width / 2.0F;
+      float cy = height / 2.0F;
+
+      // Panel like the settings windows; on a hit its hairline and the portrait blush red for a moment
+      float hurt = t.hurtTime > 0 ? t.hurtTime / 10.0F : 0.0F;
+      HudPaint.panel(context, 0, 0, width, height, 8, HudPaint.alpha(HudPaint.panel(240), a),
+         HudPaint.alpha(HudPaint.mix(HudPaint.hairline(1.0F), RED, hurt * 0.8F), a));
+
+      int px = 6, py = 6, pw = 34, ph = height - 12;
+      HudPaint.rect(context, px, py, pw, ph, 6, HudPaint.alpha(HudPaint.mix(HudPaint.field(1.0F), 0x50FF4040, hurt), a));
+      int modelSize = Math.round(ph * 0.46F);
+      if (preview) {
+         // In a menu the matrices hold the whole placement: map the portrait's corners through them
+         var m = context.getMatrices();
+         org.joml.Vector2f p0 = m.transformPosition(px, py, new org.joml.Vector2f());
+         org.joml.Vector2f p1 = m.transformPosition(px + pw, py + ph, new org.joml.Vector2f());
+         float k = (float)Math.hypot(m.m00(), m.m01());
+         InventoryScreen.drawEntity(context, Math.round(p0.x), Math.round(p0.y), Math.round(p1.x), Math.round(p1.y),
+            Math.max(1, Math.round(modelSize * k)), 0.0625F, 0.0F, 0.0F, t);
+      } else {
+         float hudScale = scale * popScale;
+         int screenBaseX = (int)(targetX + cx * scale - cx * hudScale);
+         int screenBaseY = (int)(targetY + cy * scale - cy * hudScale);
+         // addEntity ignores the GUI matrix: convert from HUD space to vanilla GUI pixels.
+         float hk = com.voidcyan.client.util.HudScale.k();
+         InventoryScreen.drawEntity(
+            context,
+            Math.round((screenBaseX + px * hudScale) * hk), Math.round((screenBaseY + py * hudScale) * hk),
+            Math.round((screenBaseX + (px + pw) * hudScale) * hk), Math.round((screenBaseY + (py + ph) * hudScale) * hk),
+            Math.max(1, Math.round(modelSize * hk)), 0.0625F, 0.0F, 0.0F, t
+         );
+      }
+
+      int tx = 47;
+      int right = width - 8;
+      // Name and distance
+      String distStr = preview ? "3.0m" : String.format("%.1fm", client.player.distanceTo(t));
+      int distW = tr.getWidth(distStr);
+      String name = nicked(t.getName().getString());
+      while (tr.getWidth(name) > right - tx - distW - 6 && name.length() > 1) name = name.substring(0, name.length() - 1);
+      HudPaint.text(context, tr, name, tx, 7, HudPaint.alpha(HudPaint.text(), a), true);
+      HudPaint.text(context, tr, distStr, right - distW, 7, HudPaint.alpha(HudPaint.muted(), a), true);
+
+      // Health (heart, number, absorption) and the win chance
+      updateHealth(t);
+      float max = Math.max(1.0F, t.getMaxHealth());
+      com.voidcyan.client.screen.GuiStyle.glyph(context, tx, 19, 1, HEART, HudPaint.alpha(healthColor(t.getHealth() / max), a));
+      String hpStr = hp(t.getHealth());
+      HudPaint.text(context, tr, hpStr, tx + 10, 18, HudPaint.alpha(HudPaint.text(), a), true);
+      float absorb = t.getAbsorptionAmount();
+      if (absorb > 0.0F) HudPaint.text(context, tr, "+" + hp(absorb), tx + 13 + tr.getWidth(hpStr), 18, HudPaint.alpha(GOLD, a), true);
+      if (t != client.player || preview) {
+         int win = winChance(client, t);
+         int winCol = win < 40 ? RED : win < 60 ? GOLD : 0xFF7EE2A0;
+         String winStr = win + "%";
+         int ww = tr.getWidth(winStr);
+         HudPaint.text(context, tr, winStr, right - ww, 18, HudPaint.alpha(winCol, a), true);
+         HudPaint.text(context, tr, "Win", right - ww - 4 - tr.getWidth("Win"), 18, HudPaint.alpha(HudPaint.muted(), a), true);
+      }
+
+      int barW = right - tx;
+      healthBar(context, tx, 30, barW, 4, max, a);
+      if (absorb > 0.0F) {
+         context.fill(tx + 2, 28, tx + 2 + Math.max(1, Math.round((barW - 4) * Math.min(1.0F, absorb / max))), 29, HudPaint.alpha(GOLD, a));
+      }
+
+      if (VoidCyanClient.targetHudShowArmor) {
+         // Armor, a small gap, both hands; empty slots stay as faint fields so the row keeps its shape
+         EquipmentSlot[] slots = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND};
+         for (int i = 0; i < slots.length; i++) {
+            int ix = tx + i * 17 + (i >= 4 ? 3 : 0);
+            int iy = 42;
+            HudPaint.rect(context, ix - 1, iy - 1, 18, 18, 4, HudPaint.field(a));
+            ItemStack stack = t.getEquippedStack(slots[i]);
+            if (stack.isEmpty()) continue;
+            context.drawItem(stack, ix, iy);
+            context.drawStackOverlay(tr, stack, ix, iy);
+            if (VoidCyanClient.targetHudShowArmorDurability && stack.isDamageable() && i < 4) {
+               float pct = (float)(stack.getMaxDamage() - stack.getDamage()) / stack.getMaxDamage();
+               int durColor = pct < 0.25F ? RED : pct < 0.5F ? 0xFFFFA45C : pct < 0.75F ? GOLD : HudPaint.muted();
+               String pctText = (int)(pct * 100.0F) + "%";
                context.getMatrices().pushMatrix();
-               context.getMatrices().translate(cx, cy);
-               context.getMatrices().scale(popScale, popScale);
-               context.getMatrices().translate(-cx, -cy);
-               int x = 0;
-               int y = 0;
-               int bg = withAlpha(0, (int)(alpha * 0.5F));
-               int cyan = withAlpha(VoidCyanClient.getPrimaryColor(), alpha);
-               context.fill(x, y, x + width, y + baseHeight, bg);
-               context.fill(x, y, x + width, y + 1, cyan);
-               context.fill(x, y + baseHeight - 1, x + width, y + baseHeight, cyan);
-               context.fill(x, y + 1, x + 1, y + baseHeight - 1, cyan);
-               context.fill(x + width - 1, y + 1, x + width, y + baseHeight - 1, cyan);
-               float hudScale = scale * popScale;
-               int screenBaseX = (int)(targetX + cx * scale - cx * hudScale);
-               int screenBaseY = (int)(targetY + cy * scale - cy * hudScale);
-               int localBoxX1 = x + 4;
-               int localBoxY1 = y + 4;
-               int localBoxX2 = x + 36;
-               int localBoxY2 = y + baseHeight - 4;
-               int screenBoxX1 = screenBaseX + (int)(localBoxX1 * hudScale);
-               int screenBoxY1 = screenBaseY + (int)(localBoxY1 * hudScale);
-               int screenBoxX2 = screenBaseX + (int)(localBoxX2 * hudScale);
-               int screenBoxY2 = screenBaseY + (int)(localBoxY2 * hudScale);
-               int modelSize = VoidCyanClient.targetHudShowArmor ? 20 : 16;
-               // addEntity ignores the GUI matrix: convert from HUD space to vanilla GUI pixels.
-               float hk = com.voidcyan.client.util.HudScale.k();
-               InventoryScreen.drawEntity(
-                  context, Math.round(screenBoxX1 * hk), Math.round(screenBoxY1 * hk), Math.round(screenBoxX2 * hk), Math.round(screenBoxY2 * hk),
-                  Math.max(1, Math.round(modelSize * hk)), 0.0625F, 0.0F, 0.0F, target
-               );
-               int textOffsetX = 42;
-               int nameColor = withAlpha(16777215, alpha);
-               int healthColor = withAlpha(16733525, alpha);
-               String name = target.getName().getString();
-               context.drawTextWithShadow(client.textRenderer, name, x + textOffsetX, y + 5, nameColor);
-               float health = target.getHealth();
-               float maxHealth = target.getMaxHealth();
-               String healthText = String.format("Health: %.1f / %.1f", health, maxHealth);
-               context.drawTextWithShadow(client.textRenderer, healthText, x + textOffsetX, y + 15, healthColor);
-               float myScore = client.player.getHealth() + client.player.getArmor() * 4;
-               int myGapples = 0;
-
-               for (int i = 0; i < client.player.getInventory().size(); i++) {
-                  ItemStack stack = client.player.getInventory().getStack(i);
-                  if (stack.getItem() == Items.GOLDEN_APPLE || stack.getItem() == Items.ENCHANTED_GOLDEN_APPLE) {
-                     myGapples += stack.getCount();
-                  }
-               }
-
-               myScore += myGapples * 4;
-               float targetScore = target.getHealth() + target.getArmor() * 4;
-               int targetGapples = 0;
-               ItemStack mainHand = target.getMainHandStack();
-               if (mainHand.getItem() == Items.GOLDEN_APPLE || mainHand.getItem() == Items.ENCHANTED_GOLDEN_APPLE) {
-                  targetGapples += mainHand.getCount();
-               }
-
-               ItemStack offHand = target.getOffHandStack();
-               if (offHand.getItem() == Items.GOLDEN_APPLE || offHand.getItem() == Items.ENCHANTED_GOLDEN_APPLE) {
-                  targetGapples += offHand.getCount();
-               }
-
-               targetScore += targetGapples * 4;
-               float winChance = 50.0F;
-               if (myScore + targetScore > 0.0F) {
-                  winChance = myScore / (myScore + targetScore) * 100.0F;
-               }
-
-               int baseChance = 5635925;
-               if (winChance < 40.0F) {
-                  baseChance = 16733525;
-               } else if (winChance < 60.0F) {
-                  baseChance = 16755200;
-               }
-
-               int chanceColor = withAlpha(baseChance, alpha);
-               String wlText = String.format("Win Chance: %.1f%%", winChance);
-               context.drawTextWithShadow(client.textRenderer, wlText, x + textOffsetX, y + 25, chanceColor);
-               if (VoidCyanClient.targetHudShowArmor) {
-                  int armorX = x + textOffsetX;
-                  int armorY = y + 36;
-                  EquipmentSlot[] slots = new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
-
-                  for (int ix = 0; ix < slots.length; ix++) {
-                     ItemStack stack = target.getEquippedStack(slots[ix]);
-                     if (!stack.isEmpty()) {
-                        context.drawItem(stack, armorX, armorY);
-                        context.drawStackOverlay(client.textRenderer, stack, armorX, armorY);
-                        if (VoidCyanClient.targetHudShowArmorDurability && stack.isDamageable()) {
-                           int maxDamage = stack.getMaxDamage();
-                           int damage = stack.getDamage();
-                           int durability = maxDamage - damage;
-                           float pct = (float)durability / maxDamage;
-                           int durColor = -16711936;
-                           if (pct < 0.25F) {
-                              durColor = -65536;
-                           } else if (pct < 0.5F) {
-                              durColor = -22016;
-                           } else if (pct < 0.75F) {
-                              durColor = -256;
-                           }
-
-                           String pctText = (int)(pct * 100.0F) + "%";
-                           context.getMatrices().pushMatrix();
-                           context.getMatrices().translate(armorX + 8, armorY - 6);
-                           context.getMatrices().scale(0.5F, 0.5F);
-                           int textWidth = client.textRenderer.getWidth(pctText);
-                           context.drawTextWithShadow(client.textRenderer, pctText, -textWidth / 2, 0, durColor);
-                           context.getMatrices().popMatrix();
-                        }
-                     }
-
-                     armorX += 18;
-                  }
-               }
-
+               context.getMatrices().translate(ix + 8, iy - 5);
+               context.getMatrices().scale(0.5F, 0.5F);
+               HudPaint.text(context, tr, pctText, -tr.getWidth(pctText) / 2, 0, HudPaint.alpha(durColor, a), true);
                context.getMatrices().popMatrix();
             }
          }
@@ -331,6 +412,7 @@ public class TargetHudRenderer {
       return alpha << 24 | rgb & 16777215;
    }
 
+   /** All of this item the player carries. The inventory's slots already include the armor and the offhand (slot 40), so nothing is added twice. */
    public static int countItem(PlayerEntity player, Item item) {
       int count = 0;
 
@@ -341,25 +423,17 @@ public class TargetHudRenderer {
          }
       }
 
-      ItemStack offHand = player.getOffHandStack();
-      if (offHand.isOf(item)) {
-         count += offHand.getCount();
-      }
-
       return count;
    }
 
    public static int countHealthPots(PlayerEntity player) {
       int count = 0;
 
+      // The inventory's slots include the offhand already
       for (int i = 0; i < player.getInventory().size(); i++) {
          if (isInstantHealthPotion(player.getInventory().getStack(i))) {
             count++;
          }
-      }
-
-      if (isInstantHealthPotion(player.getOffHandStack())) {
-         count++;
       }
 
       return count;
@@ -465,7 +539,7 @@ public class TargetHudRenderer {
    }
 
    public static int getHudHeight() {
-      return VoidCyanClient.targetHudShowArmor ? 55 : 45;
+      return VoidCyanClient.targetHudShowArmor ? 64 : 42;
    }
 
    public static LivingEntity getCurrentTarget() {
@@ -581,5 +655,11 @@ public class TargetHudRenderer {
       public int count(Item item) {
          return item == Items.SPLASH_POTION ? this.knownHealthPots : this.knownCounts.getOrDefault(item, 0);
       }
+   }
+
+   /** The name to show: a Peer Nick when one is set for this player. */
+   private static String nicked(String name) {
+      String nick = com.voidcyan.client.VoidCyanClient.peerNickFor(name);
+      return nick != null ? nick : name;
    }
 }

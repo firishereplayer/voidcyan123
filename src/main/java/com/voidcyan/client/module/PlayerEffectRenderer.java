@@ -38,7 +38,9 @@ public final class PlayerEffectRenderer {
       Vec3d cam = client.gameRenderer.getCamera().getCameraPos();
       MatrixStack matrices = context.matrices();
       float tickDelta = client.getRenderTickCounter().getTickProgress(false);
-      float time = (client.world.getTime() + tickDelta) / 20.0F;
+      // Real-time clock (wrapped) instead of world time: big server world times lose float precision and stall on lag
+      double secs = (System.nanoTime() % 3_600_000_000_000L) / 1.0E9;
+      float time = (float)(secs % 3600.0);
       float pulse = 0.88F + 0.12F * (float)Math.sin(time * 2.4F);
       int rgb = pickColor(VoidCyanClient.playerEffectUseTheme, VoidCyanClient.playerEffectRed, VoidCyanClient.playerEffectGreen, VoidCyanClient.playerEffectBlue);
       float r = (rgb >> 16 & 255) / 255.0F;
@@ -46,7 +48,7 @@ public final class PlayerEffectRenderer {
       float b = (rgb & 255) / 255.0F;
       float a = Math.max(0.05F, Math.min(1.0F, VoidCyanClient.playerEffectOpacity)) * pulse;
       float half = Math.max(0.4F, VoidCyanClient.playerEffectSize) / 2.0F;
-      float angle = time * VoidCyanClient.playerEffectSpin * 0.9F;
+      float angle = (float)((secs * VoidCyanClient.playerEffectSpin * 0.9) % (Math.PI * 2.0));
       VertexConsumer vc = consumers.getBuffer(RenderLayers.entityTranslucent(EffectStyles.circle(VoidCyanClient.playerEffectStyle).texture()));
 
       for (PlayerEntity player : client.world.getPlayers()) {

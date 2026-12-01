@@ -28,6 +28,12 @@ public abstract class EntityRendererMixin<T extends Entity, S extends EntityRend
    private void onRenderLabelIfPresent(
       S state, MatrixStack matrices, OrderedRenderCommandQueue commandQueue, CameraRenderState cameraRenderState, CallbackInfo ci
    ) {
+      // Optimize: name tags past the name tag distance aren't drawn
+      int ntd = com.voidcyan.client.OptimizeManager.nameTagDistance;
+      if (state != null && ntd > 0 && state.squaredDistanceToCamera > (double)ntd * ntd) {
+         ci.cancel();
+         return;
+      }
       if (state != null) {
          Text originalName = state.displayName;
          if (state instanceof PlayerEntityRenderState playerState && originalName == null) {
@@ -42,6 +48,11 @@ public abstract class EntityRendererMixin<T extends Entity, S extends EntityRend
                   if (state instanceof PlayerEntityRenderState fps) fps.playerName = originalName;
                   state.displayName = originalName;
                }
+            }
+
+            if (VoidCyanClient.isPeerNickEnabled && !(state instanceof PlayerEntityRenderState) && state.displayName != null) {
+               state.displayName = VoidCyanClient.peerNickText(state.displayName);
+               originalName = state.displayName;
             }
 
             if (VoidCyanClient.isPeerNickEnabled

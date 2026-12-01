@@ -10,6 +10,7 @@ public class FpsCounterSettingsScreen extends BaseSettingsScreen {
 
    @Override
    protected void buildSettings() {
-      this.addIntSlider("HUD Update Rate (FPS)", 0, 60, () -> VoidCyanClient.hudFpsLimit, val -> VoidCyanClient.hudFpsLimit = val);
+      this.addIntSliderFormatted("HUD Update Rate", 0, 60, () -> VoidCyanClient.hudFpsLimit, val -> VoidCyanClient.hudFpsLimit = val,
+         v -> v <= 0 ? "Every Frame" : v + " per sec");
    }
 }

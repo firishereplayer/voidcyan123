@@ -87,9 +87,7 @@ public class FpsGraphManager {
          int y = 0;
          int width = 120;
          int graphHeight = 40;
-         if (VoidCyanClient.fpsGraphBackground) {
-            context.fill(x, y, x + width, y + graphHeight, Integer.MIN_VALUE);
-         }
+         if (VoidCyanClient.fpsGraphBackground) HudBox.background(context, "FPS Graph", x, y, x + width, y + graphHeight);
 
          int graphDataPoints = width;
          int startIndex = (currentIndex - width + 30000) % 30000;
@@ -107,12 +105,7 @@ public class FpsGraphManager {
             }
          }
 
-         if (VoidCyanClient.fpsGraphBackground) {
-            context.fill(x, y, x + width, y + 1, -12303292);
-            context.fill(x, y + graphHeight - 1, x + width, y + graphHeight, -12303292);
-            context.fill(x, y, x + 1, y + graphHeight, -12303292);
-            context.fill(x + width - 1, y, x + width, y + graphHeight, -12303292);
-         }
+         if (VoidCyanClient.fpsGraphBackground) HudBox.border(context, "FPS Graph", x, y, x + width, y + graphHeight);
 
          String fpsText = currentFps + " FPS";
          context.getMatrices().pushMatrix();

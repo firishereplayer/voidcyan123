@@ -22,7 +22,7 @@ import org.joml.Quaternionf;
 public final class HitParticleManager {
    private static final int MAX_PARTICLES = 320;
    private static final Random RNG = new Random();
-   public static final int MONEY = 0, HEART = 1, BOLT_PURPLE = 2, BOLT_CYAN = 3, SKULL = 4, FEATHER = 5;
+   public static final int MONEY = 0, HEART = 1, BOLT_PURPLE = 2, BOLT_CYAN = 3, SKULL = 4, FEATHER = 5, SHARD = 6;
 
    private static final class Particle {
       double x, y, z;
@@ -95,6 +95,14 @@ public final class HitParticleManager {
                p.sway = 0.25F + RNG.nextFloat() * 0.25F;
                p.swayPhase = RNG.nextFloat() * 6.28F;
             }
+            case SHARD -> {
+               out = 0.8F + RNG.nextFloat() * 1.6F;
+               p.vy = 1.4F + RNG.nextFloat() * 2.0F;
+               p.gravity = -7.0F;
+               p.life = 0.9F + RNG.nextFloat() * 0.5F;
+               p.size = 0.22F + RNG.nextFloat() * 0.14F;
+               p.rotSpeed = (RNG.nextFloat() - 0.5F) * 10.0F;
+            }
             default -> { // lightning: short flashes around the target
                out = 0.0F;
                p.life = 0.25F + RNG.nextFloat() * 0.15F;
@@ -164,21 +172,23 @@ public final class HitParticleManager {
          Matrix4f mat = matrices.peek().getPositionMatrix();
          MatrixStack.Entry entry = matrices.peek();
          float a = Math.max(0.0F, alpha);
-         billboard(vc, mat, entry, w * 0.5F, h * 0.5F, a, false);
-         billboard(vc, mat, entry, w * 0.5F, h * 0.5F, a, true);
+         int tint = p.style == SHARD ? VoidCyanClient.hitParticleShardColor : 0xFFFFFF;
+         billboard(vc, mat, entry, w * 0.5F, h * 0.5F, a, false, tint);
+         billboard(vc, mat, entry, w * 0.5F, h * 0.5F, a, true, tint);
          matrices.pop();
       }
    }
 
-   private static void billboard(VertexConsumer vc, Matrix4f mat, MatrixStack.Entry entry, float hw, float hh, float a, boolean back) {
+   private static void billboard(VertexConsumer vc, Matrix4f mat, MatrixStack.Entry entry, float hw, float hh, float a, boolean back, int tint) {
       float nz = back ? -1.0F : 1.0F;
+      float tr = (tint >> 16 & 255) / 255.0F, tg = (tint >> 8 & 255) / 255.0F, tb = (tint & 255) / 255.0F;
       float[] xs = {-hw, hw, hw, -hw};
       float[] ys = {-hh, -hh, hh, hh};
       float[] us = {0.0F, 1.0F, 1.0F, 0.0F};
       float[] vs = {1.0F, 1.0F, 0.0F, 0.0F};
       for (int n = 0; n < 4; n++) {
          int i = back ? 3 - n : n;
-         vc.vertex(mat, xs[i], ys[i], 0.0F).color(1.0F, 1.0F, 1.0F, a).texture(us[i], vs[i]).overlay(0, 10).light(PlayerEffectRenderer.FULL_BRIGHT).normal(entry, 0.0F, 0.0F, nz);
+         vc.vertex(mat, xs[i], ys[i], 0.0F).color(tr, tg, tb, a).texture(us[i], vs[i]).overlay(0, 10).light(PlayerEffectRenderer.FULL_BRIGHT).normal(entry, 0.0F, 0.0F, nz);
       }
    }
 }

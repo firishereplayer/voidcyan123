@@ -20,6 +20,39 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin({ClientPlayNetworkHandler.class})
 public class MixinClientPlayNetworkHandler {
+   /** The server moved you (ender pearl, /tp...): the player trail leaves a gap instead of a line across it. */
+   @Inject(method = "onPlayerPositionLook", at = @At("TAIL"), require = 0)
+   private void voidcyan$teleported(net.minecraft.network.packet.s2c.play.PlayerPositionLookS2CPacket packet, CallbackInfo ci) {
+      MinecraftClient mc = MinecraftClient.getInstance();
+      if (mc.player != null) com.voidcyan.client.module.PlayerTrailManager.onTeleport(mc.player.getUuid());
+   }
+
+   /** Shield Fixes: a hit on the local player while the shield is up may owe a block sound. */
+   @Inject(method = "onEntityDamage", at = @At("TAIL"), require = 0)
+   private void voidcyan$shieldHit(net.minecraft.network.packet.s2c.play.EntityDamageS2CPacket packet, CallbackInfo ci) {
+      MinecraftClient mc = MinecraftClient.getInstance();
+      if (mc.player != null && packet.entityId() == mc.player.getId()) com.voidcyan.client.module.ShieldTweaks.onOwnDamage();
+   }
+
+   /** Shield Fixes: shield sounds the server did send, so they aren't played twice. */
+   @Inject(method = "onPlaySound", at = @At("TAIL"), require = 0)
+   private void voidcyan$serverSound(net.minecraft.network.packet.s2c.play.PlaySoundS2CPacket packet, CallbackInfo ci) {
+      com.voidcyan.client.module.ShieldTweaks.onServerSound(packet.getSound(), packet.getX(), packet.getY(), packet.getZ());
+      com.voidcyan.client.module.ShieldTimer.onSound(packet.getSound(), packet.getX(), packet.getY(), packet.getZ());
+   }
+
+   @Inject(method = "onPlaySoundFromEntity", at = @At("TAIL"), require = 0)
+   private void voidcyan$serverEntitySound(net.minecraft.network.packet.s2c.play.PlaySoundFromEntityS2CPacket packet, CallbackInfo ci) {
+      com.voidcyan.client.module.ShieldTweaks.onServerSound(packet.getSound(), packet.getEntityId());
+      com.voidcyan.client.module.ShieldTimer.onSound(packet.getSound(), packet.getEntityId());
+   }
+
+   /** Shield Timer: your own shield's cooldown after someone disables it. */
+   @Inject(method = "onCooldownUpdate", at = @At("TAIL"), require = 0)
+   private void voidcyan$shieldCooldown(net.minecraft.network.packet.s2c.play.CooldownUpdateS2CPacket packet, CallbackInfo ci) {
+      com.voidcyan.client.module.ShieldTimer.onCooldown(packet.cooldownGroup(), packet.cooldown());
+   }
+
    @Redirect(
       method = "tick",
       at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/hud/DebugHud;shouldShowPacketSizeAndPingCharts()Z")
@@ -38,6 +71,7 @@ public class MixinClientPlayNetworkHandler {
          boolean isOwnDeath = packet.playerId() == mc.player.getId();
          if (isOwnDeath) {
             VoidCyanClient.sessionDeaths++;
+            com.voidcyan.client.module.KillStreak.onDeath();
             VoidCyanClient.allTimeDeaths++;
             String deathType = VoidCyanClient.getKillType(mc.player);
             if (deathType.equals("crystal")) {
@@ -52,31 +86,8 @@ public class MixinClientPlayNetworkHandler {
             }
 
             DeathInfoManager.recordDeathMessage(packet, mc);
-         } else {
-            String deathMsg = packet.message().getString();
-            if (deathMsg.contains(mc.player.getName().getString())) {
-               VoidCyanClient.sessionKills++;
-               VoidCyanClient.allTimeKills++;
-               // Effects module: fire "kill" trigger effects
-               com.voidcyan.client.CritEffectsManager.onKill(mc);
-               long now = System.currentTimeMillis();
-               if (!deathMsg.toLowerCase().contains("crystal")
-                  && !deathMsg.toLowerCase().contains("blown up")
-                  && (!(VoidCyanClient.lastAttackedEntity instanceof EndCrystalEntity) || now - VoidCyanClient.lastAttackTime >= 5000L)) {
-                  if (deathMsg.toLowerCase().contains("respawn anchor")
-                     || deathMsg.toLowerCase().contains("intentional game design")
-                     || VoidCyanClient.lastInteractPos != null && now - VoidCyanClient.lastInteractTime < 5000L) {
-                     VoidCyanClient.sessionAnchorKills++;
-                     VoidCyanClient.allTimeAnchorKills++;
-                  }
-               } else {
-                  VoidCyanClient.sessionCrystalKills++;
-                  VoidCyanClient.allTimeCrystalKills++;
-               }
-
-               VoidCyanClient.saveConfig();
-            }
          }
+         // Kills are counted by KillTracker (this packet only ever describes your own death)
       }
    }
 
@@ -88,6 +99,10 @@ public class MixinClientPlayNetworkHandler {
       // Effects module: fire "xp" trigger effects when the local player
       // collects an XP orb (orbs ride the same pickup-animation packet).
       MinecraftClient mc = MinecraftClient.getInstance();
+      // HEAD also runs once on the network thread before the handler re-queues itself; only act on the main thread
+      if (mc.isOnThread()) {
+         com.voidcyan.client.module.ItemNotifications.onPickup(packet.getEntityId(), packet.getCollectorEntityId(), packet.getStackAmount());
+      }
       if (mc.player != null && mc.world != null
          && packet.getCollectorEntityId() == mc.player.getId()
          && mc.world.getEntityById(packet.getEntityId()) instanceof net.minecraft.entity.ExperienceOrbEntity) {
@@ -101,17 +116,8 @@ public class MixinClientPlayNetworkHandler {
       at = {@At("TAIL")}
    )
    private void voidcyan$onPlayerRemove(PlayerRemoveS2CPacket packet, CallbackInfo ci) {
-      if (VoidCyanClient.isLogoutSpotsEnabled) {
-         MinecraftClient mc = MinecraftClient.getInstance();
-         if (mc.world != null) {
-            packet.profileIds().forEach(uuid -> {
-               PlayerEntity player = mc.world.getPlayerByUuid(uuid);
-               if (player != null) {
-                  LogoutSpotsManager.recordLogout(player);
-               }
-            });
-         }
-      }
+      // Removal from the player list = a real disconnect (uses the last seen position if the entity is already gone)
+      if (MinecraftClient.getInstance().isOnThread()) LogoutSpotsManager.onPlayersRemoved(packet.profileIds());
    }
 
    @Inject(

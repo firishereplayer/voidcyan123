@@ -1,0 +1,118 @@
+voidcyan gallery - upload in this order. #1 is the featured image (the banner shown next to the logo).
+
+1. 01_banner.png
+   Title: voidcyan client
+   Description: Featured gallery image: the client at a glance.
+
+2. 02_modules_menu.png
+   Title: Modules Menu
+   Description: Every module in one clean, searchable menu.
+
+3. 03_wardrobe.png
+   Title: Cosmetics Wardrobe
+   Description: Pick hats, wings, auras and more with a live 3D preview.
+
+4. 04_cosmetic_categories.png
+   Title: Cosmetic Categories
+   Description: Hundreds of cosmetics sorted into easy categories.
+
+5. 05_wings_and_aura.png
+   Title: Wings and Aura
+   Description: Client-side cosmetics shown on your player in game.
+
+6. 06_cosmetics_side.png
+   Title: Cosmetics In Game
+   Description: Mix and match pieces to make your own look.
+
+7. 07_particle_aura.png
+   Title: Particle Aura
+   Description: Animated auras that follow your player.
+
+8. 08_transform_effect.png
+   Title: Transform Effect
+   Description: Flashy transform animation when you switch outfits.
+
+9. 09_outfit_set.png
+   Title: Outfit Sets
+   Description: Full matching outfit sets in one click.
+
+10. 10_pumpkin_set.png
+   Title: Halloween Set
+   Description: Seasonal sets like the pumpkin skeleton.
+
+11. 11_pets.png
+   Title: Pets
+   Description: Little pets that follow you around.
+
+12. 12_world_outfits.png
+   Title: World Outfits
+   Description: Traditional outfits from all over the world.
+
+13. 13_world_capes.png
+   Title: Flag Capes
+   Description: Capes for countries around the world.
+
+14. 14_skin_changer.png
+   Title: Skin Changer
+   Description: Swap your skin right from the client.
+
+15. 15_hud_editor.png
+   Title: HUD Editor
+   Description: Drag, scale and place every HUD element.
+
+16. 16_crosshair.png
+   Title: Custom Crosshair
+   Description: Build your own crosshair with a live preview.
+
+17. 17_target_hud.png
+   Title: Target HUD
+   Description: See your opponent's health and gear at a glance.
+
+18. 18_player_info.png
+   Title: Player Info
+   Description: Nametags, stats and counters for PvP.
+
+19. 19_now_playing.png
+   Title: Now Playing + Lyrics
+   Description: Shows your music with live lyrics in the sky.
+
+20. 20_custom_font.png
+   Title: Custom Font
+   Description: One smooth font across menus, chat and HUD.
+
+21. 21_waypoint_editor.png
+   Title: Waypoint Editor
+   Description: Create and edit waypoints with colors and icons.
+
+22. 22_waypoints_world.png
+   Title: Waypoints In World
+   Description: Beams and markers so you never get lost.
+
+23. 23_friends.png
+   Title: Friends List
+   Description: See which friends are online.
+
+24. 24_friend_requests.png
+   Title: Friend Requests
+   Description: Send and accept friend requests in the client.
+
+25. 25_shulker_preview.png
+   Title: Shulker Preview
+   Description: Hover a shulker box to see what is inside.
+
+26. 26_holograms.png
+   Title: Holograms
+   Description: Clean floating text and nametags.
+
+27. 27_benchmark.png
+   Title: Built-in Benchmark
+   Description: Test your FPS with a results graph.
+
+28. 28_bench_storm.png
+   Title: Benchmark: Night Storm
+   Description: Heavy scenes to stress test performance.
+
+29. 29_bench_fireworks.png
+   Title: Benchmark: Fireworks
+   Description: Particles galore, still smooth.
+

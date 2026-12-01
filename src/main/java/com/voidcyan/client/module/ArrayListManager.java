@@ -11,6 +11,11 @@ import net.minecraft.client.gui.DrawContext;
 public class ArrayListManager {
    private static final List<ArrayListManager.ModuleEntry> MODULES = new ArrayList<>();
 
+   /** Every module the ArrayList tracks (the Dynamic Island watches these for toggles). */
+   public static List<ArrayListManager.ModuleEntry> entries() {
+      return MODULES;
+   }
+
    private static List<ArrayListManager.ModuleEntry> getActiveModules(MinecraftClient client) {
       List<ArrayListManager.ModuleEntry> active = new ArrayList<>();
       long now = System.currentTimeMillis();
@@ -95,6 +100,10 @@ public class ArrayListManager {
 
    static {
       MODULES.add(new ArrayListManager.ModuleEntry("Inventory", () -> VoidCyanClient.isInvHudEnabled));
+      for (int i = 0; i < com.voidcyan.client.more.MoreModules.NAMES.length; i++) {
+         final int m = i;
+         MODULES.add(new ArrayListManager.ModuleEntry(com.voidcyan.client.more.MoreModules.NAMES[m], () -> com.voidcyan.client.more.MoreModules.on[m]));
+      }
       MODULES.add(new ArrayListManager.ModuleEntry("FPS Counter", () -> VoidCyanClient.isFpsCounterEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Coordinates", () -> VoidCyanClient.isCoordinatesEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("CPS", () -> VoidCyanClient.isCpsEnabled));
@@ -107,13 +116,12 @@ public class ArrayListManager {
       MODULES.add(new ArrayListManager.ModuleEntry("Nick Hider", () -> VoidCyanClient.isNickHiderEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Armor Status", () -> VoidCyanClient.isArmorStatusEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Custom Hitbox", () -> VoidCyanClient.isCustomHitboxEnabled));
-      MODULES.add(new ArrayListManager.ModuleEntry("Damage Hearts", () -> VoidCyanClient.isDamageHeartsEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Hit Marker", () -> VoidCyanClient.isDamageHeartsEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Health Indicators", () -> VoidCyanClient.isHealthIndicatorsEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Combo Counter", () -> VoidCyanClient.isComboCounterEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Ping Display", () -> VoidCyanClient.isPingDisplayEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Shulker Preview", () -> VoidCyanClient.isShulkerPreviewEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Chat", () -> VoidCyanClient.isChatModuleEnabled));
-      MODULES.add(new ArrayListManager.ModuleEntry("Persistent Chat", () -> VoidCyanClient.isChatPersistEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Action Bar", () -> VoidCyanClient.isActionBarEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Server Info", () -> VoidCyanClient.isServerInfoEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Pack Display", () -> VoidCyanClient.isPackDisplayEnabled));
@@ -122,6 +130,27 @@ public class ArrayListManager {
       MODULES.add(new ArrayListManager.ModuleEntry("Custom F3", () -> VoidCyanClient.isCustomF3Enabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Death Info", () -> VoidCyanClient.isDeathInfoEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Waypoints", () -> VoidCyanClient.isWaypointsEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Donut Regions", () -> VoidCyanClient.isDonutRegionsEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Minimap", () -> Minimap.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Now Playing", () -> NowPlaying.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Hurt Time", () -> VoidCyanClient.isHurtTimeEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Hotbar Keys", () -> VoidCyanClient.isHotbarKeysEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Did I Get Robbed", () -> VoidCyanClient.isRobbedCheckEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Custom Hotbar", () -> VoidCyanClient.isCustomHotbarEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Heal Counter", () -> VoidCyanClient.isHealCounterEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Supplies HUD", () -> SuppliesHud.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Elytra HUD", () -> ElytraHud.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Shield Timer", () -> ShieldTimer.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Kill Feed", () -> KillFeed.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Kill Streak", () -> KillStreak.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Light Level Overlay", () -> LightLevelOverlay.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Session Recap", () -> SessionRecap.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Item Notifications", () -> VoidCyanClient.isItemNotifEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Action Delay", () -> VoidCyanClient.isActionDelayEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Ground Distance", () -> VoidCyanClient.isGroundDistEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("World Environment", () -> VoidCyanClient.isWorldEnvEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Hand Shader", () -> VoidCyanClient.isHandShaderEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Player Shader", () -> VoidCyanClient.isPlayerShaderEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Entity Counter", () -> VoidCyanClient.isEntityCounterEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("TPS Display", () -> VoidCyanClient.isTpsDisplayEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Stopwatch", () -> VoidCyanClient.isStopwatchEnabled));
@@ -139,9 +168,16 @@ public class ArrayListManager {
       MODULES.add(new ArrayListManager.ModuleEntry("Big Head", () -> VoidCyanClient.isBigHeadEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Block Overlay", () -> com.voidcyan.client.FeatureModules.on[com.voidcyan.client.FeatureModules.OVERLAY]));
       MODULES.add(new ArrayListManager.ModuleEntry("China Hat", () -> VoidCyanClient.isChinaHatEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Force Aura", () -> com.voidcyan.client.cosmetic.Cosmetics.forceEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Inv Highlight", () -> VoidCyanClient.isInvHighlightEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Mouse Strokes", () -> VoidCyanClient.isMouseStrokesEnabled));
       MODULES.add(new ArrayListManager.ModuleEntry("Transparent Shield", () -> VoidCyanClient.isTransparentShieldEnabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Dynamic Island", () -> IslandHud.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Drugs", () -> Drugs.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Custom Sky", () -> CustomSky.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("HUD Animations", () -> HudAnim.enabled));
+      MODULES.add(new ArrayListManager.ModuleEntry("Meteor Shower", () -> CustomSky.meteors));
+      MODULES.add(new ArrayListManager.ModuleEntry("Kill Effects", () -> KillEffects.enabled));
    }
 
    public static class ModuleEntry {

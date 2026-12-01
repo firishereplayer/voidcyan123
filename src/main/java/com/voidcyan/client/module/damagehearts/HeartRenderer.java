@@ -54,6 +54,24 @@ public class HeartRenderer {
                               distanceScale = (float)((dist - offset) / dist);
                            }
 
+                           if (heart.number) {
+                              if (DamageHeartsModule.showNumeric) {
+                                 // Newer numbers sit a little nearer the camera and shrink to match, so they look the same
+                                 // but always draw over older ones
+                                 float fresh = 1.0F - Math.min(1.0F, Math.max(0.0F, (System.currentTimeMillis() - heart.spawnTime) / Math.max(1.0F, heart.lifetime)));
+                                 double rd = Math.sqrt(renderX * renderX + renderY * renderY + renderZ * renderZ);
+                                 float keep = rd > 0.5 ? (float)(1.0 - Math.min(0.35 * fresh, rd - 0.3) / rd) : 1.0F;
+                                 matrices.push();
+                                 matrices.translate(renderX * keep, renderY * keep, renderZ * keep);
+                                 matrices.multiply(cameraRotation);
+                                 float ts = 0.03F * DamageHeartsModule.numberScale * distanceScale * keep;
+                                 matrices.scale(ts, -ts, ts);
+                                 HitNumberRenderer.draw(matrices.peek().getPositionMatrix(), consumers, heart, DamageHeartsModule.numberStyle);
+                                 matrices.pop();
+                              }
+                              continue;
+                           }
+
                            matrices.push();
                            matrices.translate(renderX, renderY, renderZ);
                            matrices.multiply(cameraRotation);
@@ -97,33 +115,6 @@ public class HeartRenderer {
                               .light(15728880)
                               .normal(0.0F, 1.0F, 0.0F);
                            matrices.pop();
-                           if (DamageHeartsModule.showNumeric) {
-                              matrices.push();
-                              matrices.translate(renderX, renderY + 0.3, renderZ);
-                              matrices.multiply(cameraRotation);
-                              matrices.scale(-0.025F * popScale, -0.025F * popScale, 0.025F * popScale);
-                              String dmgText = String.format("%.1f", heart.damage);
-                              if (dmgText.endsWith(".0")) {
-                                 dmgText = dmgText.substring(0, dmgText.length() - 2);
-                              }
-
-                              float textWidth = client.textRenderer.getWidth(dmgText);
-                              int textColor = (int)(heart.alpha * 255.0F) << 24 | heart.color & 16777215;
-                              client.textRenderer
-                                 .draw(
-                                    dmgText,
-                                    -textWidth / 2.0F,
-                                    0.0F,
-                                    textColor,
-                                    false,
-                                    matrices.peek().getPositionMatrix(),
-                                    consumers,
-                                    TextLayerType.NORMAL,
-                                    0,
-                                    15728880
-                                 );
-                              matrices.pop();
-                           }
                         }
                      }
                   }

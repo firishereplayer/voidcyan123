@@ -19,30 +19,36 @@ public final class GuiStyle {
 
    // ---- Core geometry ------------------------------------------------------
 
-   public static final int WINDOW_MARGIN = 12;
-   public static final int SIDEBAR_W = 150;
-   public static final int WINDOW_RADIUS = 12;
+   /** Sidebar width; the ClickGUI sets it from GuiLook every frame. */
+   public static int SIDEBAR_W = 150;
+   /** Window corner radius; the ClickGUI sets it from GuiLook every frame. */
+   public static int WINDOW_RADIUS = 12;
 
    /** Cool profile: real rounded corners, gradients and pill controls. */
    public static boolean cool() {
       return VoidCyanClient.guiType == 1;
    }
 
+
    public static boolean square() {
-      return VoidCyanClient.guiType == 0 && !orbitSkin;
+      return (VoidCyanClient.guiType == 0 || VoidCyanClient.guiType == 3) && !orbitSkin;
    }
 
-   /** Square and Cool both draw rounded corners; only the classic Orbit skin stays sharp. */
+   /** Every GUI type draws rounded corners (Orbit included, also when it opens the classic window). */
    public static boolean rounded() {
-      return VoidCyanClient.guiType <= 1 && !orbitSkin;
+      return VoidCyanClient.guiType <= 5;
    }
 
    /** True while the classic window is shown from the Orbit wheel (no sidebar, deep-purple skin). */
    public static boolean orbitSkin = false;
+   /** While {@link #orbitSkin} is on: the color the window is tinted towards (the host GUI's surface). */
+   public static int hostTint = 0x1E1236;
+   /** While {@link #orbitSkin} is on: what the button that goes back to the host GUI says. */
+   public static String hostLabel = "< ORBIT";
 
    /** Pulls dark base colors toward the Orbit purple while that skin is active. */
    public static int pal(int rgb) {
-      return orbitSkin ? blend(rgb, 0x1E1236, 0.85F) : rgb;
+      return orbitSkin ? blend(rgb, hostTint, 0.85F) : rgb;
    }
 
    private static int inset(int r, int row) {
@@ -110,31 +116,32 @@ public final class GuiStyle {
    public static void drawWindow(DrawContext context, int x, int y, int width, int height, int primaryRgb, float openProgress) {
       int a = (int)(openProgress * 255.0F);
       if (a <= 4) return;
-      // Outer glow: layered rounded rects expanding outwards with fading alpha.
-      int[] glowAlphas = new int[]{(int)(a * 0.045F), (int)(a * 0.075F), (int)(a * 0.11F)};
-      for (int layer = glowAlphas.length; layer >= 1; layer--) {
-         int pad = layer * 4;
-         int ga = glowAlphas[layer - 1];
-         if (ga > 3) {
-            roundedRect(context, x - pad, y - pad, width + pad * 2, height + pad * 2, WINDOW_RADIUS + pad, ga << 24 | (primaryRgb & 0xFFFFFF));
-         }
+      int r = Math.max(0, WINDOW_RADIUS);
+      // Outer glow in the chosen color, strength and size; it only spreads outward, so it never shows through the window
+      int glow = GuiLook.glowRgb(primaryRgb);
+      if (glow >= 0 && GuiLook.glowSize > 0) {
+         int ga = Math.min(255, (int)(a * 0.42F * GuiLook.glowFactor()));
+         Round.shadow(context, x, y, width, height, r, GuiLook.glowSize, ga << 24 | glow);
       }
 
+      // The main GUI's window, restyled in the GUI Customizer (only while ClickGuiScreen draws it)
+      if (GuiParts.cur == GuiParts.WINDOW && GuiParts.bg(context, GuiParts.WINDOW, x, y, width, height, r,
+         (int)(a * Math.max(0, Math.min(100, GuiLook.windowOpacity)) / 100.0F) << 24 | GuiLook.or(GuiLook.windowColor, pal(0x0C0A12)),
+         (int)(a * Math.max(0, Math.min(100, GuiLook.outlineOpacity)) / 100.0F) << 24 | (primaryRgb & 0xFFFFFF), openProgress)) return;
+
       // Body: dark base + faint top sheen.
-      int body = (int)(a * 0.93F) << 24 | pal(0x0C0A12);
-      roundedRect(context, x, y, width, height, WINDOW_RADIUS, body);
+      int body = (int)(a * Math.max(0, Math.min(100, GuiLook.windowOpacity)) / 100.0F) << 24 | GuiLook.or(GuiLook.windowColor, pal(0x0C0A12));
+      Round.rect(context, x, y, width, height, r, body);
       if (cool() || square()) {
-         int tint = (int)(a * (square() ? 0.10F : 0.16F)) << 24 | (primaryRgb & 0xFFFFFF);
-         context.fillGradient(x + WINDOW_RADIUS, y + 1, x + width - WINDOW_RADIUS, y + height / 3, tint, 0);
-         if (cool()) context.fill(x + WINDOW_RADIUS * 2, y, x + width - WINDOW_RADIUS * 2, y + 2, a << 24 | (primaryRgb & 0xFFFFFF));
+         int tint = (int)Math.min(255.0F, a * (square() ? 0.10F : 0.16F) * Math.max(0, GuiLook.topSheen) / 100.0F) << 24 | (primaryRgb & 0xFFFFFF);
+         context.fillGradient(x + r, y + 1, x + width - r, y + height / 3, tint, 0);
+         if (cool()) context.fill(x + Math.max(r * 2, 12), y, x + width - Math.max(r * 2, 12), y + 2, a << 24 | (primaryRgb & 0xFFFFFF));
       }
 
       // Hairline window outline, tinted by theme.
-      int outline = (int)(a * 0.22F) << 24 | (primaryRgb & 0xFFFFFF);
-      roundedOutline(context, x, y, width, height, WINDOW_RADIUS, outline);
-      roundedOutline(context, x + 1, y + 1, width - 2, height - 2, WINDOW_RADIUS - 1, ((int)(a * 0.10F)) << 24);
-
-      // Inner content well behind the content area (slightly lighter than sidebar).
+      int outline = (int)(a * Math.max(0, Math.min(100, GuiLook.outlineOpacity)) / 100.0F) << 24 | (primaryRgb & 0xFFFFFF);
+      Round.outline(context, x, y, width, height, r, outline);
+      Round.outline(context, x + 1, y + 1, width - 2, height - 2, Math.max(0, r - 1), ((int)(a * 0.10F)) << 24);
    }
 
    public static void drawContentWell(DrawContext context, int x, int y, int width, int height, int primaryRgb, float openProgress) {
@@ -151,11 +158,27 @@ public final class GuiStyle {
    // ---- Text helpers ---------------------------------------------------------
 
    public static void text(DrawContext context, TextRenderer tr, String s, int x, int y, int argb) {
-      context.drawTextWithShadow(tr, Text.literal(s), x, y, argb);
+      // A part restyled in the GUI Customizer draws its text with its own font, color and size
+      if (GuiParts.cur >= 0 && GuiParts.text(context, tr, s, x, y, argb, GuiLook.textShadow, false)) return;
+      context.drawText(tr, Text.literal(s), x, y, argb, GuiLook.textShadow);
+   }
+
+   /** Text whose letters each get a color from rgbAt(index, count); alpha is 0..255. Part fonts and sizes still apply. */
+   public static void textLetters(DrawContext context, TextRenderer tr, String s, int x, int y, int alpha, java.util.function.IntBinaryOperator rgbAt) {
+      int[] cps = s.codePoints().toArray();
+      net.minecraft.text.MutableText t = Text.empty();
+      for (int i = 0; i < cps.length; i++) {
+         int rgb = rgbAt.applyAsInt(i, cps.length) & 0xFFFFFF;
+         t.append(Text.literal(new String(Character.toChars(cps[i]))).styled(st -> st.withColor(rgb)));
+      }
+      int argb = Math.max(0, Math.min(255, alpha)) << 24 | 0xFFFFFF;
+      if (GuiParts.cur >= 0 && GuiParts.text(context, tr, t, x, y, argb, GuiLook.textShadow, false)) return;
+      context.drawText(tr, t, x, y, argb, GuiLook.textShadow);
    }
 
    public static void textCentered(DrawContext context, TextRenderer tr, String s, int cx, int y, int argb) {
-      context.drawTextWithShadow(tr, Text.literal(s), cx - tr.getWidth(s) / 2, y, argb);
+      if (GuiParts.cur >= 0 && GuiParts.text(context, tr, s, cx, y, argb, GuiLook.textShadow, true)) return;
+      context.drawText(tr, Text.literal(s), cx - tr.getWidth(s) / 2, y, argb, GuiLook.textShadow);
    }
 
    // ---- Pills / chips ----------------------------------------------------------
@@ -172,8 +195,10 @@ public final class GuiStyle {
       int primaryRgb,
       float alpha
    ) {
-      int w = tr.getWidth(label) + 22;
-      int h = 18;
+      int w = chipWidth(tr, label);
+      int h = Math.max(10, GuiLook.chipHeight);
+      int cr = Math.max(0, Math.min(9, GuiLook.buttonRadius));
+      float op = Math.max(0, Math.min(100, GuiLook.buttonOpacity)) / 100.0F;
       int a = (int)(alpha * 255.0F);
       if (a <= 4) return false;
 
@@ -186,13 +211,13 @@ public final class GuiStyle {
             border = (int)(a * 0.85F) << 24 | (primaryRgb & 0xFFFFFF);
             fg = a << 24 | 0xFFFFFF;
          } else {
-            bg = (int)(a * (0.10F + hover * 0.08F)) << 24 | 0xFFFFFF;
+            bg = (int)(a * (0.10F + hover * 0.08F)) << 24 | GuiLook.or(GuiLook.chipColor, 0xFFFFFF);
             border = (int)(a * (0.10F + hover * 0.14F)) << 24 | 0xFFFFFF;
             fg = (int)(a * (0.65F + hover * 0.3F)) << 24 | 0xFFFFFF;
          }
 
-         roundedBordered(context, x, y, w, h, 4, bg, border);
-         text(context, tr, label, x + 11, y + 5, fg);
+         if (!partChip(context, x, y, w, h, cr, active, primaryRgb, fadeAlpha(border, op), alpha)) roundedBordered(context, x, y, w, h, cr, fadeAlpha(bg, op), fadeAlpha(border, op));
+         text(context, tr, label, x + GuiLook.buttonPadding, y + (h - 8) / 2, fg);
          return true;
       }
 
@@ -202,33 +227,32 @@ public final class GuiStyle {
          border = a << 24 | (primaryRgb & 0xFFFFFF);
          fg = a << 24 | 0x3A3544;
       } else {
-         bg = a * (45 + (int)(hover * 25)) / 100 << 24 | 0x1C1724;
+         bg = a * (45 + (int)(hover * 25)) / 100 << 24 | GuiLook.or(GuiLook.chipColor, 0x1C1724);
          border = a * (18 + (int)(hover * 30)) / 100 << 24 | 0xFFFFFF;
          fg = a * (60 + (int)(hover * 35)) / 100 << 24 | 0xFFFFFF;
       }
 
-      roundedBordered(context, x, y, w, h, 4, bg, border);
-      text(context, tr, label, x + 11, y + 5, fg);
+      if (!partChip(context, x, y, w, h, cr, active, primaryRgb, fadeAlpha(border, op), alpha)) roundedBordered(context, x, y, w, h, cr, fadeAlpha(bg, op), fadeAlpha(border, op));
+      text(context, tr, label, x + GuiLook.buttonPadding, y + (h - 8) / 2, fg);
       return true;
    }
 
-   public static int chipWidth(TextRenderer tr, String label) {
-      return tr.getWidth(label) + 22;
+   /** Sort buttons restyled in the GUI Customizer draw with their material instead. */
+   private static boolean partChip(DrawContext c, int x, int y, int w, int h, int r, boolean active, int primaryRgb, int border, float alpha) {
+      if (GuiParts.cur != GuiParts.SORT) return false;
+      int a = (int)(alpha * 255.0F);
+      int fill = (int)(a * 0.8F) << 24 | (active ? blend(0x12151C, primaryRgb, 0.35F) & 0xFFFFFF : 0x12151C);
+      return GuiParts.bg(c, GuiParts.SORT, x, y, w, h, r, fill, active ? a << 24 | primaryRgb & 0xFFFFFF : border, alpha);
    }
 
-   /** Small rounded badge (e.g. ON/OFF). The fixed width keeps both states readable. */
-   public static void badge(DrawContext context, TextRenderer tr, String label, int x, int y, int colorRgb, float alpha) {
-      int w = 34;
-      int h = 16;
-      int a = (int)(alpha * 255.0F);
-      if (a <= 4) return;
-      boolean on = label.equals("ON");
-      int bg = on ? a * 95 / 100 << 24 | (colorRgb & 0xFFFFFF) : a * 14 / 100 << 24 | 0xFFFFFF;
-      int border = on ? a << 24 | (colorRgb & 0xFFFFFF) : a * 30 / 100 << 24 | 0xFFFFFF;
-      int fg = on ? a << 24 | 0x0E0B14 : a * 75 / 100 << 24 | 0xFFFFFF;
-      roundedBordered(context, x, y, w, h, 4, bg, border);
-      textCentered(context, tr, label, x + w / 2, y + 4, fg);
+   public static int chipWidth(TextRenderer tr, String label) {
+      return tr.getWidth(label) + Math.max(4, GuiLook.buttonPadding) * 2;
    }
+
+   static int fadeAlpha(int argb, float k) {
+      return (int)(((argb >>> 24) & 0xFF) * k) << 24 | (argb & 0xFFFFFF);
+   }
+
 
    // ---- Controls ---------------------------------------------------------------
 
@@ -240,19 +264,60 @@ public final class GuiStyle {
    public static void toggleSwitch(DrawContext context, int x, int y, int width, int height, boolean enabled, float anim, int primaryRgb, float alpha) {
       int a = (int)(alpha * 255.0F);
       if (a <= 4) return;
-
-      int radius = square() ? 4 : cool() ? height / 2 : 5;
-
-      int track = enabled ? a * 95 / 100 << 24 | (primaryRgb & 0xFFFFFF) : square() ? a << 24 | 0x232630 : rounded() ? a << 24 | 0x3A3448 : a * 70 / 100 << 24 | 0x2A2533;
-      roundedRect(context, x, y, width, height, radius, track);
-
-      int knobD = height - 4;
-      int knobMinX = x + 2;
-      int knobMaxX = x + width - knobD - 2;
+      // Size and shape come from the GUI style; the switch stays right-aligned and centered in its box
+      int w = Math.max(8, Math.round(width * GuiLook.toggleWK())), h = Math.max(6, Math.round(height * GuiLook.toggleHK()) & ~1);
+      x = x + width - w;
+      y = y + (height - h) / 2;
+      int prgb = primaryRgb & 0xFFFFFF;
+      int on = a * 95 / 100 << 24 | GuiLook.or(GuiLook.toggleOnColor, prgb);
+      int off = square() ? a << 24 | GuiLook.or(GuiLook.toggleOffColor, 0x232630) : rounded() ? a << 24 | GuiLook.or(GuiLook.toggleOffColor, 0x3A3448) : a * 70 / 100 << 24 | GuiLook.or(GuiLook.toggleOffColor, 0x2A2533);
       float t = Math.max(0.0F, Math.min(1.0F, anim));
-      int knobX = (int)(knobMinX + (knobMaxX - knobMinX) * t);
-      // Light knob is clearly visible on both the dark OFF track and the theme-colored ON track.
-      roundedRect(context, knobX, y + 2, knobD, knobD, cool() ? knobD / 2 : 3, a << 24 | (enabled ? (bright(primaryRgb) ? 0x232733 : 0xF5F2F8) : 0x8E93A3));
+      switch (GuiLook.toggleStyle) {
+         case 2 -> {
+            int bx = x + w - h, r = Math.max(1, h / 5);
+            if (enabled) {
+               Round.rect(context, bx, y, h, h, GuiLook.toggleRadius >= 0 ? Math.min(GuiLook.toggleRadius, h / 2) : r, on);
+               checkMark(context, bx, y, h, a << 24 | (bright(GuiLook.or(GuiLook.toggleOnColor, prgb)) ? 0x14161D : 0xFFFFFF));
+            } else {
+               Round.rect(context, bx, y, h, h, r, a * 40 / 100 << 24);
+               Round.outline(context, bx, y, h, h, r, a * 55 / 100 << 24 | 0xFFFFFF);
+            }
+         }
+         case 3 -> {
+            int bx = x + w - h;
+            int on2 = GuiLook.or(GuiLook.toggleOnColor, prgb);
+            Round.outline(context, bx, y, h, h, h / 2, enabled ? a << 24 | on2 : a * 55 / 100 << 24 | 0xFFFFFF);
+            int dd = Math.round(h * 0.5F * t * Math.max(20, Math.min(100, GuiLook.knobSize)) / 100.0F) & ~1;
+            if (dd > 0) Round.circle(context, bx + (h - dd) / 2, y + (h - dd) / 2, dd, a << 24 | on2);
+         }
+         default -> {
+            boolean sq = GuiLook.toggleStyle == 1;
+            int r = GuiLook.toggleRadius >= 0 ? Math.min(GuiLook.toggleRadius, h / 2) : sq ? Math.min(3, h / 4) : h / 2;
+            Round.rect(context, x, y, w, h, r, enabled ? on : off);
+            int knobD = Math.max(2, Math.round((h - 4) * Math.max(20, Math.min(100, GuiLook.knobSize)) / 100.0F) & ~1);
+            int ky = y + (h - knobD) / 2;
+            int knobX = (int)(x + 2 + (w - knobD - 4) * t);
+            int kr = GuiLook.toggleRadius >= 0 ? Math.min(knobD / 2, Math.max(0, r - 1)) : sq ? Math.max(0, r - 1) : knobD / 2;
+            // Light knob is clearly visible on both the dark OFF track and the theme-colored ON track.
+            int knob = GuiLook.knobColor >= 0 ? GuiLook.knobColor & 0xFFFFFF : enabled ? (bright(GuiLook.or(GuiLook.toggleOnColor, prgb)) ? 0x232733 : 0xF5F2F8) : 0x8E93A3;
+            Round.rect(context, knobX, ky + 1, knobD, knobD, kr, a * 35 / 100 << 24);
+            Round.rect(context, knobX, ky, knobD, knobD, kr, a << 24 | knob);
+         }
+      }
+   }
+
+   /** Check mark inside a d x d box. */
+   static void checkMark(DrawContext c, int bx, int by, int d, int argb) {
+      float[][] seg = {{0.24F, 0.52F, 0.42F, 0.70F}, {0.42F, 0.70F, 0.76F, 0.30F}};
+      int th = Math.max(1, d / 8);
+      for (float[] p : seg) {
+         int n = Math.max(2, Math.round(d * 0.6F));
+         for (int i = 0; i <= n; i++) {
+            float q = i / (float)n;
+            int px = bx + Math.round((p[0] + (p[2] - p[0]) * q) * d), py = by + Math.round((p[1] + (p[3] - p[1]) * q) * d);
+            c.fill(px, py, px + th, py + th + 1, argb);
+         }
+      }
    }
 
    /**
@@ -282,14 +347,14 @@ public final class GuiStyle {
          roundedRect(context, x, trackY, Math.max(fillW, trackH), trackH, trackH / 2, fillCol);
       }
 
-      int handleD = 10 + (hover ? 3 : 0);
+      int handleD = 10 + (hover ? 4 : 0);
       int handleX = x + fillW - handleD / 2;
       int glowA = (int)(a * (hover ? 0.35F : 0.18F));
       if (glowA > 3) {
-         roundedRect(context, handleX - 3, trackY + trackH / 2 - handleD / 2 - 3, handleD + 6, handleD + 6, (handleD + 6) / 2, glowA << 24 | (primaryRgb & 0xFFFFFF));
+         Round.circle(context, handleX - 3, trackY + trackH / 2 - handleD / 2 - 3, handleD + 6, glowA << 24 | (primaryRgb & 0xFFFFFF));
       }
 
-      roundedRect(context, handleX, trackY + trackH / 2 - handleD / 2, handleD, handleD, 3, (int)(a * 255.0F) << 24 | 0xF4F1F8);
+      Round.circle(context, handleX, trackY + trackH / 2 - handleD / 2, handleD, a << 24 | 0xF4F1F8);
       return handleX;
    }
 
@@ -297,11 +362,14 @@ public final class GuiStyle {
    public static void scrollbar(DrawContext context, int x, int y, int trackH, int scroll, int maxScroll, int primaryRgb, float alpha) {
       int a = (int)(alpha * 255.0F);
       if (a <= 4 || maxScroll <= 0 || trackH < 24) return;
-      roundedRect(context, x, y, 4, trackH, 2, (int)(a * 0.10F) << 24 | 0xFFFFFF);
+      int sw = Math.max(1, GuiLook.scrollbarWidth), sx = x + 4 - sw;
+      int sr = GuiLook.scrollbarRadius >= 0 ? Math.min(GuiLook.scrollbarRadius, sw / 2) : sw / 2;
+      float op = Math.max(0, Math.min(100, GuiLook.scrollbarOpacity)) / 100.0F;
+      Round.rect(context, sx, y, sw, trackH, sr, (int)(a * 0.10F * op) << 24 | 0xFFFFFF);
 
       int thumbH = Math.max(24, trackH * trackH / (trackH + maxScroll));
       int thumbY = y + (int)((float)scroll / maxScroll * (trackH - thumbH));
-      roundedRect(context, x, thumbY, 4, thumbH, 2, (int)(a * 0.75F) << 24 | (primaryRgb & 0xFFFFFF));
+      Round.rect(context, sx, thumbY, sw, thumbH, sr, (int)(a * 0.75F * op) << 24 | GuiLook.or(GuiLook.scrollbarColor, primaryRgb & 0xFFFFFF));
    }
 
    public static boolean inRect(double mx, double my, int x, int y, int w, int h) {
@@ -328,7 +396,7 @@ public final class GuiStyle {
       int a = (int)(alpha * 255.0F);
       if (a <= 4) return;
       int theme = a << 24 | (primaryRgb & 0xFFFFFF);
-      int radius = Math.max(4, size / 4);
+      int radius = GuiLook.logoRadius >= 0 ? Math.min(GuiLook.logoRadius, size / 2) : Math.max(4, size / 4);
       roundedRect(context, x, y, size, size, radius, a * 60 / 100 << 24 | 0x0C0A14);
       roundedOutline(context, x, y, size, size, radius, a * 70 / 100 << 24 | (primaryRgb & 0xFFFFFF));
       // Crisp theme-colored "V" mark: two diagonal strokes meeting at the bottom center.
@@ -346,245 +414,27 @@ public final class GuiStyle {
       }
    }
 
-   /** Draws crisp, small vector icons for the sidebar; avoids scaling the 64px source sprites. */
+   /**
+    * Sidebar / section icon by index (all from VcIcons): 0 modules, 1 screenshots, 2 brush, 3 gear, 4 people, 5 config boxes,
+    * 6 stats, 7 notes, 8 calculator, 9 search, 10 player, 11 bolt, 12 shirt, 13 sparkle, 14 3D cube, 15 shield, 16 monitor,
+    * 17 FPS gauge, 18 clouds, 19 speaker, 20 bounce, 21 layout window, 22 chip, 23 power. Index = VcIcons id.
+    */
    public static void sidebarIcon(DrawContext context, int index, int x, int y, int size, int argb) {
-      int c = argb;
-      int s6 = Math.max(2, size / 6);
-      switch (index) {
-         case 10: { // player model: humanoid silhouette
-            int mid = x + size / 2;
-            // head
-            roundedRect(context, mid - 2, y + 1, 4, 3, 1, c);
-            // torso
-            context.fill(mid - 2, y + 5, mid + 2, y + 9, c);
-            // arms
-            context.fill(mid - 4, y + 5, mid - 2, y + 9, c);
-            context.fill(mid + 2, y + 5, mid + 4, y + 9, c);
-            // legs
-            context.fill(mid - 2, y + 9, mid - 1, y + size, c);
-            context.fill(mid + 1, y + 9, mid + 2, y + size, c);
-            break;
-         }
-         case 0: { // modules: 2x2 grid of rounded squares
-            int cell = size / 2 - 1;
-            roundedRect(context, x + 1, y + 1, cell, cell, 2, c);
-            roundedRect(context, x + size - 1 - cell, y + 1, cell, cell, 2, c);
-            roundedRect(context, x + 1, y + size - 1 - cell, cell, cell, 2, c);
-            roundedRect(context, x + size - 1 - cell, y + size - 1 - cell, cell, cell, 2, c);
-            break;
-         }
-         case 1: { // screenshots: camera body + lens ring
-            roundedRect(context, x + 1, y + 3, size - 2, size - 5, 2, c);
-            int lens = Math.max(3, size / 3);
-            int lx = x + (size - lens) / 2;
-            int ly = y + (size - lens) / 2 + 1;
-            // Lens drawn as a contrasting ring: invert brightness of the icon color.
-            int ringCol = (((c >> 16 & 0xFF) + 128) & 0xFF) << 16 | (((c >> 8 & 0xFF) + 128) & 0xFF) << 8 | ((c & 0xFF) + 128 & 0xFF) | c & 0xFF000000;
-            roundedOutline(context, lx, ly, lens, lens, 1, ringCol);
-            // small viewfinder bump
-            context.fill(x + size / 2 - 2, y + 1, x + size / 2 + 2, y + 3, c);
-            break;
-         }
-         case 2: { // backgrounds: picture frame with mountain + sun
-            roundedOutline(context, x + 1, y + 2, size - 2, size - 4, 2, c);
-            // sun
-            context.fill(x + size - 5, y + 4, x + size - 3, y + 6, c);
-            // mountain slope
-            for (int r = 0; r < 3; r++) {
-               context.fill(x + 3 + r, y + size - 5 - r, x + 5 + r * 2, y + size - 4 - r, c);
-            }
-            context.fill(x + 3, y + size - 5, x + size - 4, y + size - 4, c);
-            break;
-         }
-         case 3: { // settings: gear = ring + 4 teeth + center hub
-            roundedOutline(context, x + 2, y + 2, size - 4, size - 4, 3, c);
-            context.fill(x + size / 2 - 1, y, x + size / 2 + 1, y + 3, c);           // top tooth
-            context.fill(x + size / 2 - 1, y + size - 3, x + size / 2 + 1, y + size, c); // bottom
-            context.fill(x, y + size / 2 - 1, x + 3, y + size / 2 + 1, c);           // left
-            context.fill(x + size - 3, y + size / 2 - 1, x + size, y + size / 2 + 1, c); // right
-            context.fill(x + size / 2 - 1, y + size / 2 - 1, x + size / 2 + 1, y + size / 2 + 1, c); // hub
-            break;
-         }
-         case 4: // friends
-            roundedRect(context, x + size / 2 - 2, y + 2, 4, 4, 2, c);
-            roundedRect(context, x + 2, y + 7, size - 4, 4, 2, c);
-            break;
-         case 5: // config sliders
-            context.fill(x + 2, y + 2, x + size - 2, y + 3, c);
-            context.fill(x + 2, y + size / 2, x + size - 2, y + size / 2 + 1, c);
-            context.fill(x + 2, y + size - 3, x + size - 2, y + size - 2, c);
-            context.fill(x + size / 3, y + 1, x + size / 3 + 2, y + 4, c);
-            context.fill(x + size * 2 / 3, y + size / 2 - 1, x + size * 2 / 3 + 2, y + size / 2 + 2, c);
-            break;
-         case 6: // statistics
-            context.fill(x + 2, y + size - 3, x + 4, y + size - 2, c);
-            context.fill(x + size / 2 - 1, y + size / 2, x + size / 2 + 1, y + size - 2, c);
-            context.fill(x + size - 4, y + 2, x + size - 2, y + size - 2, c);
-            break;
-         case 7: // notes
-            roundedOutline(context, x + 2, y + 1, size - 4, size - 2, 1, c);
-            context.fill(x + 4, y + 5, x + size - 4, y + 6, c);
-            context.fill(x + 4, y + 8, x + size - 4, y + 9, c);
-            break;
-         case 8: { // calculator: body + display + 2x2 buttons
-            roundedOutline(context, x + 2, y + 1, size - 4, size - 2, 2, c);
-            context.fill(x + 4, y + 3, x + size - 4, y + 5, c); // display
-            int bs = 2;
-            int gap = 2;
-            int bx0 = x + 4;
-            int by0 = y + 7;
-            for (int r = 0; r < 2; r++) {
-               for (int q = 0; q < 2; q++) {
-                  context.fill(bx0 + q * (bs + gap), by0 + r * (bs + gap), bx0 + q * (bs + gap) + bs, by0 + r * (bs + gap) + bs, c);
-               }
-            }
-            break;
-         }
-         default: { // textures: frame + checkerboard quadrants
-            roundedOutline(context, x + 2, y + 2, size - 4, size - 4, 2, c);
-            int half = (size - 4) / 2;
-            int ix = x + 3;
-            int iy = y + 3;
-            context.fill(ix, iy, ix + half, iy + half, c);
-            context.fill(ix + half + 1, iy + half + 1, ix + half * 2 + 1, iy + half * 2 + 1, c);
-            break;
-         }
-      }
+      VcIcons.draw(context, index, x, y, size, argb);
    }
 
-   private static final java.util.Map<String, Identifier> ICONS = new java.util.HashMap<>();
-
-   private static double coverage(NativeImage src, int x, int y) {
-      int c = src.getColorArgb(x, y);
-      double al = (c >>> 24) / 255.0;
-      double lum = (((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255)) / 765.0;
-      return Math.max(0.0, Math.min(1.0, (al * (1.0 - lum) - 0.25) / 0.5));
-   }
-
-   /** Loads an icon image, drops its background, crops to the glyph and downsizes to a white 64px mask (cached). */
-   private static Identifier loadIcon(String key) {
-      if (ICONS.containsKey(key)) return ICONS.get(key);
-      ICONS.put(key, null);
-      try (java.io.InputStream in = GuiStyle.class.getResourceAsStream("/assets/voidcyan/textures/gui/tabicons/" + key + ".png")) {
-         NativeImage src = NativeImage.read(in);
-         int sw = src.getWidth();
-         int sh = src.getHeight();
-         double[] col = new double[sw];
-         double[] row = new double[sh];
-         double maxCol = 0.0, maxRow = 0.0;
-         for (int y = 0; y < sh; y++) {
-            for (int x = 0; x < sw; x++) {
-               double cv = coverage(src, x, y);
-               col[x] += cv;
-               row[y] += cv;
-            }
-         }
-
-         for (double v : col) maxCol = Math.max(maxCol, v);
-         for (double v : row) maxRow = Math.max(maxRow, v);
-         int minX = sw, minY = sh, maxX = -1, maxY = -1;
-         // Ignore stray specks / watermark captions: only rows and columns with real ink count.
-         for (int x = 0; x < sw; x++) {
-            if (col[x] >= Math.max(2.0, maxCol * 0.12)) {
-               minX = Math.min(minX, x);
-               maxX = Math.max(maxX, x);
-            }
-         }
-
-         for (int y = 0; y < sh; y++) {
-            if (row[y] >= Math.max(2.0, maxRow * 0.12)) {
-               minY = Math.min(minY, y);
-               maxY = Math.max(maxY, y);
-            }
-         }
-
-         if (maxX < 0 || maxY < 0) {
-            minX = 0;
-            minY = 0;
-            maxX = sw - 1;
-            maxY = sh - 1;
-         }
-
-         int bw = maxX - minX + 1;
-         int bh = maxY - minY + 1;
-         int side = Math.max(bw, bh);
-         int offX = minX - (side - bw) / 2;
-         int offY = minY - (side - bh) / 2;
-         int n = 64;
-         NativeImage dst = new NativeImage(n, n, true);
-         for (int py = 0; py < n; py++) {
-            for (int px = 0; px < n; px++) {
-               int x0 = offX + px * side / n;
-               int x1 = Math.max(x0 + 1, offX + (px + 1) * side / n);
-               int y0 = offY + py * side / n;
-               int y1 = Math.max(y0 + 1, offY + (py + 1) * side / n);
-               double sum = 0.0;
-               int cnt = 0;
-               for (int yy = y0; yy < y1; yy++) {
-                  for (int xx = x0; xx < x1; xx++) {
-                     cnt++;
-                     if (xx >= 0 && yy >= 0 && xx < sw && yy < sh) sum += coverage(src, xx, yy);
-                  }
-               }
-
-               dst.setColorArgb(px, py, (int)(sum / cnt * 255.0) << 24 | 0xFFFFFF);
-            }
-         }
-
-         src.close();
-         Identifier id = Identifier.of("voidcyan", "icon_" + key);
-         net.minecraft.client.MinecraftClient.getInstance().getTextureManager().registerTexture(id, new NativeImageBackedTexture(null, dst));
-         ICONS.put(key, id);
-      } catch (Exception e) {
-         e.printStackTrace();
-      }
-
-      return ICONS.get(key);
-   }
-
-   private static boolean drawIcon(DrawContext context, String key, int x, int y, int size, int argb) {
-      Identifier id = loadIcon(key);
-      if (id == null) return false;
-      context.drawTexture(RenderPipelines.GUI_TEXTURED, id, x, y, 0.0F, 0.0F, size, size, 64, 64, 64, 64, argb);
+   /** Page icon for a GUI tab (0 Modules ... 8 Cosmetics). Always draws; kept boolean for the old call sites. */
+   public static boolean tabIcon(DrawContext context, int tab, int x, int y, int size, int argb) {
+      int[] icons = {VcIcons.CUBES, VcIcons.CAMERA, VcIcons.BRUSH, VcIcons.GEAR, VcIcons.PEOPLE, VcIcons.BOXES, VcIcons.CHART, VcIcons.WINDOW, VcIcons.SHIRT};
+      if (tab < 0 || tab >= icons.length) return false;
+      VcIcons.draw(context, icons[tab], x, y, size, argb);
       return true;
    }
 
-   /** Draws a user-supplied tab icon (white mask tinted by argb). Returns false when the tab has none. */
-   public static boolean tabIcon(DrawContext context, int tab, int x, int y, int size, int argb) {
-      return tab >= 1 && tab <= 7 && drawIcon(context, "tab" + tab, x, y, size, argb);
-   }
-
-   /** Small icons for the Square sidebar category rows. */
+   /** Module category icons: 0 All, 1 Combat, 2 Items, 3 World, 4 HUD, 5 Player, 6 Active, 7 Visual. */
    public static void categoryIcon(DrawContext context, int index, int x, int y, int size, int argb) {
-      if (drawIcon(context, "cat" + index, x, y, size, argb)) return;
-      switch (index) {
-         case 1 -> {
-            for (int i = 0; i < size; i++) {
-               context.fill(x + i, y + i, x + i + 2, y + i + 1, argb);
-               context.fill(x + size - 2 - i, y + i, x + size - i, y + i + 1, argb);
-            }
-
-            context.fill(x, y + size - 3, x + 4, y + size - 2, argb);
-            context.fill(x + size - 4, y + size - 3, x + size, y + size - 2, argb);
-         }
-         case 2 -> {
-            roundedOutline(context, x + 1, y + 2, size - 2, size - 3, 2, argb);
-            context.fill(x + 1, y + 5, x + size - 1, y + 6, argb);
-            context.fill(x + size / 2 - 1, y + 2, x + size / 2 + 1, y + 6, argb);
-         }
-         case 3 -> {
-            roundedOutline(context, x, y, size, size, size / 2, argb);
-            context.fill(x + size / 2, y + 1, x + size / 2 + 1, y + size - 1, argb);
-            context.fill(x + 1, y + size / 2, x + size - 1, y + size / 2 + 1, argb);
-         }
-         case 4 -> {
-            roundedOutline(context, x, y + 1, size, size - 4, 2, argb);
-            context.fill(x + size / 2 - 3, y + size - 2, x + size / 2 + 3, y + size - 1, argb);
-            context.fill(x + 3, y + 4, x + size - 3, y + 5, argb);
-         }
-         case 5 -> sidebarIcon(context, 4, x, y, size, argb);
-         default -> sidebarIcon(context, 0, x, y, size, argb);
-      }
+      int[] icons = {VcIcons.CUBES, VcIcons.SHIELD, VcIcons.BOXES, VcIcons.CLOUDS, VcIcons.WINDOW, VcIcons.BOUNCE, VcIcons.POWER, VcIcons.CUBE_AXES};
+      VcIcons.draw(context, icons[Math.max(0, Math.min(icons.length - 1, index))], x, y, size, argb);
    }
 
    /** Draws a simple white glyph from a 5x5 char map, used for sidebar icon buttons. */

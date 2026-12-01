@@ -1,5 +1,6 @@
 package com.voidcyan.client.module;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
@@ -19,7 +20,15 @@ public class ChatBubbleRenderer {
    private static final Map<String, Bubble> BUBBLES = new ConcurrentHashMap<>();
 
    public static void addMessage(String playerName, String text) {
-      BUBBLES.put(playerName, new Bubble(text, System.currentTimeMillis() + 5000L));
+      if (playerName == null || text == null || text.isBlank()) return;
+      if (text.length() > 60) text = text.substring(0, 57) + "...";
+      BUBBLES.put(playerName.toLowerCase(Locale.ROOT), new Bubble(text, System.currentTimeMillis() + 5000L));
+   }
+
+   // Matches the real profile name and the displayed (possibly NameProtect-replaced) name
+   private static Bubble bubbleFor(PlayerEntity player) {
+      Bubble b = BUBBLES.get(player.getGameProfile().name().toLowerCase(Locale.ROOT));
+      return b != null ? b : BUBBLES.get(player.getName().getString().toLowerCase(Locale.ROOT));
    }
 
    public static void renderAll3D(WorldRenderContext ctx) {
@@ -33,21 +42,30 @@ public class ChatBubbleRenderer {
       Vec3d cameraPos = camera.getCameraPos();
       TextRenderer tr = client.textRenderer;
       long now = System.currentTimeMillis();
+      float tickDelta = client.getRenderTickCounter().getTickProgress(true);
 
       for (PlayerEntity player : client.world.getPlayers()) {
-         Bubble bubble = BUBBLES.get(player.getName().getString());
+         if (player == client.player && client.options.getPerspective().isFirstPerson()) continue;
+         // Same rules as vanilla name tags: none on invisible players, and not through walls while sneaking
+         if (player.isInvisibleTo(client.player)) continue;
+         Bubble bubble = bubbleFor(player);
          if (bubble == null || bubble.expireAt() < now) continue;
+         Vec3d pos = player.getLerpedPos(tickDelta);
          matrices.push();
-         matrices.translate(
-            player.getX() - cameraPos.x, player.getY() - cameraPos.y + player.getHeight() + 0.7, player.getZ() - cameraPos.z
-         );
+         matrices.translate(pos.x - cameraPos.x, pos.y - cameraPos.y + player.getHeight() + 0.8, pos.z - cameraPos.z);
          matrices.multiply(camera.getRotation());
-         matrices.scale(-0.025F, -0.025F, 0.025F);
+         // Same orientation as vanilla nametags; a negative X scale mirrors the text and it gets back-face culled
+         matrices.scale(0.025F, -0.025F, 0.025F);
          Text text = Text.literal(bubble.text());
          int width = tr.getWidth(text);
-         tr.draw(
-            text, -width / 2.0F, 0.0F, -1, false, matrices.peek().getPositionMatrix(), consumers, TextRenderer.TextLayerType.NORMAL, 0x80000000, 0xF000F0
-         );
+         long left = bubble.expireAt() - now;
+         int alpha = left < 500L ? (int)(255 * left / 500L) : 255;
+         int textColor = Math.max(alpha, 8) << 24 | 0xFFFFFF;
+         int bg = (int)(0x90 * alpha / 255.0F) << 24;
+         if (!player.isSneaky()) {
+            tr.draw(text, -width / 2.0F, 0.0F, Math.max(alpha / 4, 8) << 24 | 0xFFFFFF, false, matrices.peek().getPositionMatrix(), consumers, TextRenderer.TextLayerType.SEE_THROUGH, bg, 0xF000F0);
+         }
+         tr.draw(text, -width / 2.0F, 0.0F, textColor, false, matrices.peek().getPositionMatrix(), consumers, TextRenderer.TextLayerType.NORMAL, 0, 0xF000F0);
          matrices.pop();
       }
 

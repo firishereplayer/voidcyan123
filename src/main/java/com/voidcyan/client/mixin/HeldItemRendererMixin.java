@@ -5,6 +5,8 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.voidcyan.client.VoidCyanClient;
 import com.voidcyan.client.module.ItemAnimations;
+import com.voidcyan.client.module.ShieldTweaks;
+import com.voidcyan.client.module.VisualTweaks;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.client.render.command.OrderedRenderCommandQueue;
 import net.minecraft.client.render.item.HeldItemRenderer;
@@ -45,16 +47,23 @@ public class HeldItemRendererMixin {
       CallbackInfo ci
    ) {
       com.voidcyan.client.FeatureModules.applyBlockHit(player, hand, item, matrices);
+      // Low Shield: move / shrink your shield out of the way (toward the screen edge for positive side values)
+      if (VisualTweaks.lowShield && ShieldTweaks.isShield(item)) {
+         Arm arm = hand == Hand.MAIN_HAND ? player.getMainArm() : player.getMainArm().getOpposite();
+         float side = arm == Arm.RIGHT ? 1.0F : -1.0F;
+         matrices.translate(side * VisualTweaks.shieldSide * 0.006F, VisualTweaks.shieldHeight * 0.006F, 0.0F);
+         float s = Math.max(30, Math.min(200, VisualTweaks.shieldScale)) / 100.0F;
+         if (s != 1.0F) matrices.scale(s, s, s);
+      }
+
       boolean isMainHand = hand == Hand.MAIN_HAND;
-      boolean vmEnabled = isMainHand ? VoidCyanClient.isMainHandViewModelEnabled : VoidCyanClient.isOffHandViewModelEnabled;
+      // The View Model module switch turns it on; the per-hand switches pick which hands it moves
+      boolean vmEnabled = VoidCyanClient.isViewModelEnabled && (isMainHand ? VoidCyanClient.isMainHandViewModelEnabled : VoidCyanClient.isOffHandViewModelEnabled);
       if (vmEnabled) {
          String itemId = Registries.ITEM.getId(item.getItem()).toString();
-         VoidCyanClient.ViewModelSettings settings;
-         if (isMainHand && VoidCyanClient.mainHandItemOverrides.containsKey(itemId)) {
-            settings = VoidCyanClient.mainHandItemOverrides.get(itemId);
-         } else if (!isMainHand && VoidCyanClient.offHandItemOverrides.containsKey(itemId)) {
-            settings = VoidCyanClient.offHandItemOverrides.get(itemId);
-         } else {
+         // An item override is used while its Override switch is on; otherwise the hand values apply
+         VoidCyanClient.ViewModelSettings settings = (isMainHand ? VoidCyanClient.mainHandItemOverrides : VoidCyanClient.offHandItemOverrides).get(itemId);
+         if (settings == null || !settings.enabled) {
             settings = isMainHand ? VoidCyanClient.mainHandGlobal : VoidCyanClient.offHandGlobal;
          }
 

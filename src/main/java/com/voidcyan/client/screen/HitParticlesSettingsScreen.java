@@ -3,6 +3,7 @@ package com.voidcyan.client.screen;
 import com.voidcyan.client.VoidCyanClient;
 import com.voidcyan.client.module.EffectStyles;
 import com.voidcyan.client.module.HitParticleManager;
+
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.MinecraftClient;
 
@@ -13,10 +14,14 @@ public class HitParticlesSettingsScreen extends BaseSettingsScreen {
 
    @Override
    protected void buildSettings() {
+      this.addSection("Preview");
+      this.addCustom(EffectPreview.row(EffectPreview.HITS));
+      this.addSection("Hit Particles");
       this.addBoolean("Enabled", () -> VoidCyanClient.hitParticlesEnabled, val -> VoidCyanClient.hitParticlesEnabled = val);
       this.addButton("Particle", EffectStyles.hit(VoidCyanClient.hitParticleStyle).name(), () -> this.client.setScreen(
          new ImagePickerScreen(this, "Hit Particle", EffectStyles.HIT,
-            () -> VoidCyanClient.hitParticleStyle, val -> VoidCyanClient.hitParticleStyle = val, null)));
+            () -> VoidCyanClient.hitParticleStyle, val -> VoidCyanClient.hitParticleStyle = val, null)
+            .withCustomColor(HitParticleManager.SHARD, () -> VoidCyanClient.hitParticleShardColor, val -> VoidCyanClient.hitParticleShardColor = val)));
       this.addIntSlider("Amount", 1, 30, () -> VoidCyanClient.hitParticleCount, val -> VoidCyanClient.hitParticleCount = val);
       this.addSlider("Size", 0.3F, 3.0F, () -> VoidCyanClient.hitParticleSize, val -> VoidCyanClient.hitParticleSize = val);
       this.addButton("Preview", "Spawn", () -> {

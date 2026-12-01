@@ -1,0 +1,11 @@
+accessWidener v2 named
+# HUD Update Rate: the HUD frame cache saves the GUI layer tree after a real HUD draw and puts it back on the frames
+# in between, instead of placing every element again (vanilla's overlap search is quadratic in the element count)
+accessible class net/minecraft/client/gui/render/state/GuiRenderState$Layer
+accessible method net/minecraft/client/gui/render/state/GuiRenderState$Layer <init> (Lnet/minecraft/client/gui/render/state/GuiRenderState$Layer;)V
+accessible field net/minecraft/client/gui/render/state/GuiRenderState rootLayers Ljava/util/List;
+accessible field net/minecraft/client/gui/render/state/GuiRenderState currentLayer Lnet/minecraft/client/gui/render/state/GuiRenderState$Layer;
+accessible field net/minecraft/client/gui/render/state/GuiRenderState currentLayerBounds Lnet/minecraft/client/gui/ScreenRect;
+accessible field net/minecraft/client/gui/render/state/GuiRenderState blurLayer I
+accessible field net/minecraft/client/gui/render/state/GuiRenderState itemModelKeys Ljava/util/Set;
+accessible class net/minecraft/client/gui/hud/ChatHud$LineConsumer

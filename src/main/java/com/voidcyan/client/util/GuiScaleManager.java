@@ -21,8 +21,6 @@ import net.minecraft.client.input.MouseInput;
 public final class GuiScaleManager {
    private static float gameScaleFactor = 1.0F;
    private static float multiplier = 1.0F;
-   private static final float LOGICAL_W = 520.0F;
-   private static final float LOGICAL_H = 292.0F;
 
    /** Internal multiplier shown as "1.0x" in the settings, so the default look is 1.7x internally. */
    public static final float CLICK_GUI_SCALE_BASE = 1.7F;
@@ -35,15 +33,11 @@ public final class GuiScaleManager {
       gameScaleFactor = client != null && client.getWindow() != null ? client.getWindow().getScaleFactor() : 1.0F;
       multiplier = VoidCyanClient.clickGuiScale > 0.0F ? VoidCyanClient.clickGuiScale : 1.0F;
       // Cool profile: keep text readable on high-res screens (1080p -> 1.5x).
-      if (VoidCyanClient.guiType <= 1 && client != null && client.getWindow() != null) {
-         multiplier *= Math.max(1.0F, client.getWindow().getFramebufferHeight() / (VoidCyanClient.guiType == 0 ? 1000.0F : 720.0F));
+      if ((VoidCyanClient.guiType <= 1 || VoidCyanClient.guiType == 3) && client != null && client.getWindow() != null) {
+         multiplier *= Math.max(1.0F, client.getWindow().getFramebufferHeight() / (VoidCyanClient.guiType != 1 ? 1000.0F : 720.0F));
       }
    }
 
-   /** The dedicated Click GUI multiplier; the only control over rendered size. */
-   public static float multiplier() {
-      return multiplier;
-   }
 
    /** Converts a logical-space length to vanilla-screen-space (for the render matrix). */
    public static float renderScale() {

@@ -41,17 +41,36 @@ public final class MotionBlurRenderer {
       .withVertexFormat(VertexFormats.EMPTY, VertexFormat.DrawMode.TRIANGLES)
       .build();
 
+   /** Same shader, no blending: copies the screen into the history texture by drawing it (used with VulkanMod). */
+   private static final RenderPipeline COPY_PIPELINE = RenderPipeline.builder()
+      .withLocation(Identifier.of("voidcyan", "pipeline/motion_blur_copy"))
+      .withVertexShader("core/screenquad")
+      .withFragmentShader(Identifier.of("voidcyan", "core/vc_blur"))
+      .withSampler("InSampler")
+      .withUniform("DynamicTransforms", UniformType.UNIFORM_BUFFER)
+      .withoutBlend()
+      .withDepthWrite(false)
+      .withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST)
+      .withColorWrite(true, true)
+      .withVertexFormat(VertexFormats.EMPTY, VertexFormat.DrawMode.TRIANGLES)
+      .build();
+
    private static Hist hist;
    private static int texW = 0;
    private static int texH = 0;
    private static boolean valid = false;
    private static long lastNanos = 0L;
    private static boolean broken = false;
+   /** Frame number (bumped at the start of every frame) and the last frame blur ran in. */
+   public static long frame = 0L;
+   private static long ranFrame = -1L;
+   /** How many frames blended a trail (dev test). */
+   public static int blended = 0;
 
    private static final class Hist extends AbstractTexture {
       Hist(int w, int h) {
          var dev = RenderSystem.getDevice();
-         this.glTexture = dev.createTexture("voidcyan_motion_blur", GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING, TextureFormat.RGBA8, w, h, 1, 1);
+         this.glTexture = dev.createTexture("voidcyan_motion_blur", GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_RENDER_ATTACHMENT, TextureFormat.RGBA8, w, h, 1, 1);
          this.glTextureView = dev.createTextureView(this.glTexture);
          this.sampler = RenderSystem.getSamplerCache().get(FilterMode.LINEAR);
       }
@@ -106,6 +125,9 @@ public final class MotionBlurRenderer {
 
    /** END_MAIN: blend the previous frame over the finished world, then remember the result. */
    public static void capture() {
+      // Two hooks can reach this (Fabric's end-of-world event and the GameRenderer one); run once per frame
+      if (ranFrame == frame) return;
+      ranFrame = frame;
       MinecraftClient mc = MinecraftClient.getInstance();
       long now = System.nanoTime();
       float dt = lastNanos == 0L ? 0.016F : (now - lastNanos) / 1.0E9F;
@@ -122,16 +144,20 @@ public final class MotionBlurRenderer {
       } catch (Throwable t) {
          broken = true;
          FeatureModules.on[FeatureModules.MBLUR] = false;
-         System.err.println("[VoidCyan] Motion blur disabled after error: " + t);
+         System.err.println("[VoidCyan] Motion blur disabled after error" + (VulkanTarget.active() ? " (VulkanMod)" : "") + ": " + t);
          t.printStackTrace();
       }
    }
 
-   private static void run(MinecraftClient mc, float dt) {
+   private static void run(MinecraftClient mc, float dt) throws Exception {
       {
-         var fb = mc.getFramebuffer();
-         int w = fb.textureWidth;
-         int h = fb.textureHeight;
+         // OpenGL: Minecraft's main framebuffer. VulkanMod: its own main pass image, where the world really is.
+         boolean vulkan = VulkanTarget.active();
+         GpuTexture color = vulkan ? VulkanTarget.color() : mc.getFramebuffer().getColorAttachment();
+         var view = vulkan ? VulkanTarget.view() : mc.getFramebuffer().getColorAttachmentView();
+         if (color == null || view == null) return;
+         int w = color.getWidth(0);
+         int h = color.getHeight(0);
          if (hist == null || w != texW || h != texH) {
             release();
             hist = new Hist(w, h);
@@ -142,16 +168,35 @@ public final class MotionBlurRenderer {
          var enc = RenderSystem.getDevice().createCommandEncoder();
          if (valid) {
             var slice = RenderSystem.getDynamicUniforms().write(new Matrix4f(), new Vector4f(1.0F, 1.0F, 1.0F, weight(mc, dt)), new Vector3f(), new Matrix4f());
-            try (RenderPass pass = enc.createRenderPass(() -> "voidcyan motion blur", fb.getColorAttachmentView(), OptionalInt.empty())) {
+            try (RenderPass pass = enc.createRenderPass(() -> "voidcyan motion blur", view, OptionalInt.empty())) {
                pass.setPipeline(PIPELINE);
                RenderSystem.bindDefaultUniforms(pass);
                pass.setUniform("DynamicTransforms", slice);
                pass.bindTexture("InSampler", hist.getGlTextureView(), hist.getSampler());
                pass.draw(0, 3);
             }
+
+            blended++;
          }
 
-         enc.copyTextureToTexture(fb.getColorAttachment(), hist.getGlTexture(), 0, 0, 0, 0, 0, w, h);
+         if (vulkan) {
+            // VulkanMod runs raw copies outside the frame's command order (they grab a stale image), so copy by
+            // drawing the screen into the history texture inside the frame instead
+            VulkanTarget.bindAsTexture();
+            var copy = RenderSystem.getDynamicUniforms().write(new Matrix4f(), new Vector4f(1.0F, 1.0F, 1.0F, 1.0F), new Vector3f(), new Matrix4f());
+            try (RenderPass pass = enc.createRenderPass(() -> "voidcyan motion blur copy", hist.getGlTextureView(), OptionalInt.empty())) {
+               pass.setPipeline(COPY_PIPELINE);
+               RenderSystem.bindDefaultUniforms(pass);
+               pass.setUniform("DynamicTransforms", copy);
+               pass.bindTexture("InSampler", view, hist.getSampler());
+               pass.draw(0, 3);
+            }
+
+            VulkanTarget.rebind();
+         } else {
+            enc.copyTextureToTexture(color, hist.getGlTexture(), 0, 0, 0, 0, 0, w, h);
+         }
+
          valid = true;
       }
    }

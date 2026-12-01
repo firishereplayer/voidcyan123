@@ -13,6 +13,10 @@ public class FloatingHeart {
    public long spawnTime;
    public float lifetime;
    public float damage;
+   /** A Hit Marker number (one per hit) rather than a heart. */
+   public boolean number;
+   /** Per-hit random value: which way a number drifts, how a burst is tilted. */
+   public final float seed = (float)Math.random();
 
    public FloatingHeart(Vec3d position, float hearts, int color, boolean isCrit) {
       this.position = position;

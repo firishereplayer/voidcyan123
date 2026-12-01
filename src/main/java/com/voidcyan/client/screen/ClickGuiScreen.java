@@ -4,9 +4,16 @@ import com.voidcyan.client.OptimizeManager;
 import com.voidcyan.client.FeatureModules;
 import com.voidcyan.client.VoidCyanClient;
 import com.voidcyan.client.CritEffectsManager;
+import com.voidcyan.client.menu.MainMenuConfig;
+import com.voidcyan.client.menu.MainMenuSettingsScreen;
+import com.voidcyan.client.menu.MainMenuTutorialScreen;
+import com.voidcyan.client.menu.MenuBackgrounds;
+import com.voidcyan.client.menu.MenuPreview;
 import net.minecraft.util.Util;
 import com.voidcyan.client.module.Notification;
 import com.voidcyan.client.module.StreakManager;
+import com.voidcyan.client.util.ClickSounds;
+import com.voidcyan.client.util.ClientFonts;
 import com.voidcyan.client.util.GuiScaleManager;
 import com.voidcyan.client.util.NoteManager;
 import com.voidcyan.client.util.PlayerModelManager;
@@ -45,22 +52,19 @@ import net.minecraft.client.texture.NativeImageBackedTexture;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.recipe.Ingredient;
-import net.minecraft.recipe.RecipeDisplayEntry;
-import net.minecraft.recipe.display.SlotDisplayContexts;
 import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
-import net.minecraft.util.context.ContextParameterMap;
 import net.minecraft.util.Identifier;
 import org.lwjgl.glfw.GLFW;
 
 public class ClickGuiScreen extends Screen {
    private final Screen parent;
    private final List<ClickGuiScreen.ModuleInfo> modules = new ArrayList<>();
-   private final List<ClickGuiScreen.Friend> friends = new ArrayList<>();
    private final List<ClickGuiScreen.Screenshot> screenshots = new ArrayList<>();
    private final List<ClickGuiScreen.BackgroundFile> backgroundFiles = new ArrayList<>();
    public static int startTab = -1;
+   /** Dev tests: which Global Settings page to open on (3 = Performance). */
+   public static int startSubTab = -1;
    private int currentTab = 0;
    private int targetTab = 0;
    private int scrollOffset = 0;
@@ -72,37 +76,52 @@ public class ClickGuiScreen extends Screen {
    private boolean isDraggingScrollbar = false;
    private int dragStartY = 0;
    private int dragStartScroll = 0;
-   private String searchInput = "";
    private String moduleSearchInput = "";
    private String screenshotSearchInput = "";
    private boolean isModuleSearchFocused = false;
    private boolean isScreenshotSearchFocused = false;
-   private boolean isFriendSearchFocused = false;
    private String selectedModuleCategory = "All";
    private static final String[] MODULE_CATEGORIES = new String[]{
-      "All", "Combat", "Items", "World", "HUD", "Player"
+      "All", "Combat", "Items", "World", "HUD", "Player", "Active"
    };
    private final String[] tabNames = new String[]{
-      "Modules", "Screenshots", "Backgrounds", "Settings", "Friends", "Config", "Statistics", "Extras"
+      "Modules", "Screenshots", "Backgrounds", "Settings", "Friends", "Config", "Statistics", "Extras", "Cosmetics"
    };
-   private final String[] extrasSubTabs = new String[]{"Calculator", "Model", "Recipes", "Notes"};
+   private final String[] extrasSubTabs = new String[]{"Calculator", "Farms", "Model", "Recipes", "Notes", "Chess", "Arcade", "Skins"};
+   private SkinPanel skinPanel;
+
+   private SkinPanel skinPanel() {
+      if (this.skinPanel == null) this.skinPanel = new SkinPanel();
+      return this.skinPanel;
+   }
    private int extrasSubTab = 0;
+   /** The Extras sub tabs that are shown, in order (Notes is gone). */
+   private static final int[] EXTRAS_SHOWN = {0, 1, 2, 3, 5, 6, 7};
    private String recipeSearch = "";
    private boolean isRecipeSearchFocused = false;
-   private ItemStack selectedRecipeItem = ItemStack.EMPTY;
-   private List<ItemStack> recipeCraftedFrom = List.of();
-   private List<ItemStack> recipeUsedIn = List.of();
+   private RecipeViewer recipeViewer;
+
+   private RecipeViewer recipeViewer() {
+      if (this.recipeViewer == null) this.recipeViewer = new RecipeViewer();
+      return this.recipeViewer;
+   }
    private boolean isConfigNameFocused = false;
    private int selectedNoteIndex = -1;
    private boolean isNoteTitleFocused = false;
    private boolean isNoteContentFocused = false;
    private int noteContentScrollOffset = 0;
-   private boolean noteJustAdded = false;
    private String configNameInput = "";
    private String namedConfigStatus = "";
    private String calculatorInput = "";
    private String calculatorResult = "";
    private boolean isCalculatorInputFocused = false;
+   // Extras > Farms: profit calculators. Inputs are static so they survive reopening the GUI.
+   private static final String[] FARM_TYPES = new String[]{"Bone Block"};
+   private static final String[] BONE_FIELD_LABELS = new String[]{"Bones from farm", "Bones ordered", "Bone price (each)", "Bone block price (each)"};
+   private static final String[] boneInputs = new String[]{"", "", "", ""};
+   private static final int FARM_ROW_H = 26;
+   private int farmType = 0;
+   private int farmFocus = -1;
    private Set<Integer> expandedStreaks = new HashSet<>();
    private int textCursor = 0;
    private float backgroundOpacity = VoidCyanClient.guiBgOpacity / 255.0F;
@@ -113,14 +132,116 @@ public class ClickGuiScreen extends Screen {
    private int colorPickerG = 255;
    private int colorPickerB = 255;
    private ColorPickerModal colorModal;
-   private boolean showOverlays = true;
+   /** True while a GuiCustomizerScreen draws this GUI as its live preview (no blur, no customizer panel). */
+   public static boolean previewing;
+   /** GUI Customizer, right-click mode: the panel on the right and its slide-in. */
+   private GuiCustomizerPanel custPanel;
+   private boolean custOpen;
+   private float custAnim;
    private boolean showParticles = true;
    private String draggingSlider = null;
    private int sliderContentX = 0;
    private int sliderContentY = 0;
    private int sliderContentW = 0;
    private long openTime = 0L;
+
+   /** Plays the opening animation again (the live preview's Replay). */
+   void replayOpen() {
+      this.openTime = System.currentTimeMillis();
+      this.backParticles.reset();
+   }
+
+   /** Glow, vignette and particles behind the window (Main GUI Style > Effects). */
+   private void renderBackEffects(DrawContext c, int primary, float open) {
+      int acc = primary & 0xFFFFFF;
+      if (GuiLook.bgGlow > 0) {
+         int a = Math.round(Math.min(60, GuiLook.bgGlow) / 100.0F * open * 255.0F);
+         GuiParticles.glow(c, this.width / 2.0F, this.height / 2.0F, Math.max(this.width, this.height) * 0.55F, a << 24 | acc);
+      }
+      if (GuiLook.bgVignette > 0) GuiParticles.vignette(c, this.width, this.height, GuiLook.bgVignette, open);
+      if (GuiLook.bgParticles > 0) {
+         float dt = Math.min(0.1F, this.frameScale / 60.0F);
+         this.backParticles.draw(c, this.width, this.height, dt, GuiLook.bgParticles, GuiLook.bgParticleCount, GuiLook.bgParticleSpeed, GuiLook.bgParticleSize,
+            GuiLook.bgParticleColor, GuiLook.bgParticleOpacity, GuiLook.bgParticleWind, acc, open);
+      }
+   }
+
+   /** A point d along the edge of a rounded box (clockwise from the top left, after the corner). */
+   private static float[] edgePoint(float d, int x, int y, int w, int h, int r) {
+      float sx = Math.max(0, w - 2 * r), sy = Math.max(0, h - 2 * r), q = (float)(Math.PI * r / 2.0);
+      float[] seg = {sx, q, sy, q, sx, q, sy, q};
+      float per = 0;
+      for (float v : seg) per += v;
+      if (per <= 0) return new float[]{x, y};
+      d = ((d % per) + per) % per;
+      int i = 0;
+      while (i < 7 && d > seg[i]) d -= seg[i++];
+      float t = seg[i] <= 0 ? 0 : d / seg[i];
+      return switch (i) {
+         case 0 -> new float[]{x + r + sx * t, y};
+         case 2 -> new float[]{x + w, y + r + sy * t};
+         case 4 -> new float[]{x + w - r - sx * t, y + h};
+         case 6 -> new float[]{x, y + h - r - sy * t};
+         default -> {
+            // corner arcs: 1 top right, 3 bottom right, 5 bottom left, 7 top left
+            float cx = i == 1 || i == 3 ? x + w - r : x + r, cy = i == 1 || i == 7 ? y + r : y + h - r;
+            double start = i == 1 ? -Math.PI / 2 : i == 3 ? 0 : i == 5 ? Math.PI / 2 : Math.PI;
+            double ang = start + t * Math.PI / 2;
+            yield new float[]{cx + (float)Math.cos(ang) * r, cy + (float)Math.sin(ang) * r};
+         }
+      };
+   }
+
+   /** The line around the window: solid, pulsing, rainbow, a light running around it, or corner brackets. */
+   private void drawEdgeLine(DrawContext c, int x, int y, int w, int h, int primary, float open) {
+      int style = Math.max(0, Math.min(GuiLook.EDGE_STYLES.length - 1, GuiLook.edgeLine));
+      int t = Math.max(1, Math.min(6, GuiLook.edgeThickness));
+      int r = GuiStyle.square() ? 0 : Math.max(0, GuiStyle.WINDOW_RADIUS);
+      long now = Util.getMeasuringTimeMs();
+      float a = Math.max(0, Math.min(100, GuiLook.edgeOpacity)) / 100.0F * open;
+      int rgb = GuiLook.edgeColor == -1 ? primary & 0xFFFFFF : GuiLook.edgeColor & 0xFFFFFF;
+      if (style == 2) a *= 0.35F + 0.65F * (0.5F + 0.5F * (float)Math.sin(now / 360.0));
+      if (style == 3) rgb = java.awt.Color.HSBtoRGB(now % 5000L / 5000.0F, 0.65F, 1.0F) & 0xFFFFFF;
+      if (a <= 0.01F) return;
+      int argb = Math.round(a * 255.0F) << 24 | rgb;
+      if (style == 5) {
+         int len = Math.max(10, Math.min(w, h) / 7), g = 2, x0 = x - g - t, y0 = y - g - t, x1 = x + w + g, y1 = y + h + g;
+         c.fill(x0, y0, x0 + len, y0 + t, argb);
+         c.fill(x0, y0, x0 + t, y0 + len, argb);
+         c.fill(x1 + t - len, y0, x1 + t, y0 + t, argb);
+         c.fill(x1, y0, x1 + t, y0 + len, argb);
+         c.fill(x0, y1, x0 + len, y1 + t, argb);
+         c.fill(x0, y1 + t - len, x0 + t, y1 + t, argb);
+         c.fill(x1 + t - len, y1, x1 + t, y1 + t, argb);
+         c.fill(x1, y1 + t - len, x1 + t, y1 + t, argb);
+         return;
+      }
+      int baseArgb = style == 4 ? Math.round(a * 0.35F * 255.0F) << 24 | rgb : argb;
+      for (int i = 0; i < t; i++) {
+         int o = i + 1;
+         GuiStyle.roundedOutline(c, x - o, y - o, w + o * 2, h + o * 2, r > 0 ? r + o : 0, baseArgb);
+      }
+      if (style == 4) {
+         // A light running around the window, fading behind it
+         int bx = x - 1, by = y - 1, bw = w + 2, bh = h + 2, br = r > 0 ? r + 1 : 0;
+         float per = 2 * Math.max(0, bw - 2 * br) + 2 * Math.max(0, bh - 2 * br) + (float)(2 * Math.PI * br);
+         float head = now % 2600L / 2600.0F * per, trail = Math.max(40, per / 7);
+         int steps = Math.max(8, Math.round(trail / 2));
+         for (int k = 0; k < steps; k++) {
+            float f = 1.0F - k / (float)steps;
+            float[] p = edgePoint(head - k * trail / steps, bx, by, bw, bh, br);
+            int pa = Math.round(a * f * f * 255.0F);
+            int px = Math.round(p[0] - t / 2.0F - 0.5F), py = Math.round(p[1] - t / 2.0F - 0.5F);
+            c.fill(px, py, px + t + 1, py + t + 1, pa << 24 | GuiStyle.blend(rgb, 0xFFFFFF, 0.45F * f) & 0xFFFFFF);
+         }
+      }
+   }
+
    private long lastAnimationUpdateTime = 0L;
+   /** Particles behind the window (Main GUI Style > Effects). */
+   private final GuiParticles backParticles = new GuiParticles();
+   // Frames worth of time since the last frame, at 60 FPS (per-frame animation steps are multiplied by this so they run at the same speed at any FPS)
+   private float frameScale = 1.0F;
    private float sidebarAnimation = 0.0F;
    private float contentAnimation = 0.0F;
    private float[] cardAnimations = new float[0];
@@ -134,9 +255,11 @@ public class ClickGuiScreen extends Screen {
    private float azChipHover = 0.0F;
    private float enabledChipHover = 0.0F;
    private float discordHover = 0.0F;
+   private File deleteArmedFile = null;
+   private long deleteArmedAt = 0L;
    private float[] catChipHover = new float[0];
    private float profileHover = 0.0F;
-   private static final String DISCORD_INVITE = "discord.gg/zUCFVASjxu";
+   private static final String DISCORD_INVITE = "discord.gg/dW6PuJ3kKE";
    private int windowX = 0;
    private int windowY = 0;
    private int windowW = 0;
@@ -155,6 +278,11 @@ public class ClickGuiScreen extends Screen {
    private String clickGuiPmStatus = "";
 
    protected void init() {
+      if (this.exportProxy) {
+         // a module settings screen closed back to this stand-in: go straight back to the GUI that owns it
+         this.client.setScreen(this.parent);
+         return;
+      }
       super.init();
       GuiScaleManager.update(this.client);
       this.width = GuiScaleManager.logicalWidth(this.client);
@@ -165,10 +293,62 @@ public class ClickGuiScreen extends Screen {
       return GuiStyle.orbitSkin ? 0 : GuiStyle.SIDEBAR_W;
    }
 
+   /** Square and 3D GUI types get the depth animations (flip in/out, sinking tab switches, floating shadow, card lift). */
+   private static boolean threeD() {
+      return GuiStyle.square() && !GuiStyle.orbitSkin;
+   }
+
+   // 3D animation state
+   private boolean closing = false;
+   private long closeAt = 0L;
+   private long tabSwitchedAt = 0L;
+   private float shadowX = 0.0F;
+   private float shadowY = 10.0F;
+   private long shadowNanos = 0L;
+
+   /** Overshoots a little past 1 before settling (the window "pops" into place). */
+   private static float easeOutBack(float t) {
+      t = Math.max(0.0F, Math.min(1.0F, t));
+      float c1 = 1.4F, c3 = c1 + 1.0F;
+      float u = t - 1.0F;
+      return 1.0F + c3 * u * u * u + c1 * u * u;
+   }
+
+   /** Soft shadow under the window that moves away from the cursor, as if lit from it; sells the window floating. */
+   private void drawFloatingShadow(DrawContext c, int x, int y, int w, int h, int mouseX, int mouseY, float a) {
+      long now = System.nanoTime();
+      float dt = this.shadowNanos == 0L ? 0.016F : Math.min(0.1F, (now - this.shadowNanos) / 1.0E9F);
+      this.shadowNanos = now;
+      float tx = Math.max(-1.0F, Math.min(1.0F, (mouseX - (x + w / 2.0F)) / (w / 2.0F)));
+      float ty = Math.max(-1.0F, Math.min(1.0F, (mouseY - (y + h / 2.0F)) / (h / 2.0F)));
+      float k = 1.0F - (float)Math.exp(-dt * 5.0F);
+      this.shadowX += (-tx * 12.0F - this.shadowX) * k;
+      this.shadowY += (10.0F - ty * 8.0F - this.shadowY) * k;
+      int sx = Math.round(this.shadowX), sy = Math.round(this.shadowY);
+      for (int i = 4; i >= 1; i--) {
+         int pad = i * 5;
+         int al = (int)(a * 255.0F * (0.13F - i * 0.025F));
+         if (al > 2) GuiStyle.roundedRect(c, x - pad + sx, y - pad + sy, w + pad * 2, h + pad * 2, GuiStyle.WINDOW_RADIUS + pad, al << 24);
+      }
+   }
+
    @Override
    public void removed() {
+      this.closeCustomizerPanel();
+      this.custPanel = null;
+      this.custAnim = 0.0F;
       GuiStyle.orbitSkin = false;
       this.releasePreviewTextures();
+   }
+
+   /** Shrinks an image to at most maxW wide (keeps the aspect ratio) and frees the original. */
+   private static NativeImage downscaleForPreview(NativeImage src, int maxW) {
+      if (src == null || src.getWidth() <= maxW) return src;
+      int h = Math.max(1, Math.round(src.getHeight() * (maxW / (float)src.getWidth())));
+      NativeImage dst = new NativeImage(maxW, h, false);
+      src.resizeSubRectTo(0, 0, src.getWidth(), src.getHeight(), dst);
+      src.close();
+      return dst;
    }
 
    /** Frees the screenshot / background preview textures (full-size images) when the menu closes; they reload lazily. */
@@ -202,7 +382,19 @@ public class ClickGuiScreen extends Screen {
 
    @Override
    public void close() {
-      if (this.parent instanceof OrbitGuiScreen) {
+      // 3D: flip out first; render() calls finishClose() when the animation is done
+      if (threeD() && !this.closing && this.client != null && this.client.currentScreen == this) {
+         this.closing = true;
+         this.closeAt = System.currentTimeMillis();
+         return;
+      }
+
+      this.finishClose();
+   }
+
+   private void finishClose() {
+      this.closing = false;
+      if (this.parent instanceof OrbitGuiScreen || this.parent instanceof AltGuiScreen) {
          this.client.setScreen(this.parent);
       } else {
          super.close();
@@ -212,16 +404,21 @@ public class ClickGuiScreen extends Screen {
    public ClickGuiScreen(Screen parent) {
       super(Text.literal("Void Cyan Click GUI"));
       this.parent = parent;
-      GuiStyle.orbitSkin = parent instanceof OrbitGuiScreen;
+      GuiStyle.orbitSkin = parent instanceof OrbitGuiScreen || parent instanceof AltGuiScreen;
+      GuiStyle.hostTint = parent instanceof AltGuiScreen alt ? alt.hostTint() : 0x1E1236;
+      GuiStyle.hostLabel = parent instanceof AltGuiScreen ? "< BACK" : "< ORBIT";
       if (startTab >= 0) {
          this.currentTab = startTab;
          this.targetTab = startTab;
          startTab = -1;
       }
+      if (startSubTab >= 0) {
+         this.globalSubTab = startSubTab;
+         startSubTab = -1;
+      }
 
       this.openTime = System.currentTimeMillis();
       this.initModules();
-      this.initFriends();
       this.initScreenshots();
       this.initBackgroundFiles();
       this.backgroundOpacity = VoidCyanClient.guiBgOpacity / 255.0F;
@@ -232,6 +429,48 @@ public class ClickGuiScreen extends Screen {
       for (int i = 0; i < this.cardAnimations.length; i++) {
          this.cardAnimations[i] = 0.0F;
       }
+   }
+
+   /** True for the stand-in made by exportModules: it only holds the module list and hands back to its parent. */
+   private boolean exportProxy = false;
+
+   private ClickGuiScreen(Screen parent, boolean exportProxy) {
+      super(Text.literal("Void Cyan Click GUI"));
+      this.parent = parent;
+      this.exportProxy = exportProxy;
+      // Screen already holds the game client
+      this.initModules();
+   }
+
+   /** One module of the full list, for the other GUI types. */
+   public record ExportedModule(String name, String description, String category, Runnable toggle, java.util.function.BooleanSupplier enabled, Runnable openSettings) {
+   }
+
+   /**
+    * Every module the default GUI has (same names, descriptions, categories and settings screens).
+    * Settings screens opened from here come back to {@code host} when closed.
+    */
+   public static List<ExportedModule> exportModules(Screen host) {
+      ClickGuiScreen proxy = new ClickGuiScreen(host, true);
+      List<ExportedModule> out = new ArrayList<>();
+      for (ClickGuiScreen.ModuleInfo m : proxy.modules) {
+         boolean[] on = {m.enabled};
+         Runnable toggle = () -> {
+            m.toggle.run();
+            on[0] = !on[0];
+            m.enabled = on[0];
+         };
+         Runnable settings = m.openSettings;
+         if ("Emotes".equals(m.name)) {
+            settings = () -> {
+               ClickGuiScreen gui = new ClickGuiScreen(host);
+               gui.uiTestCosmetics(27);
+               MinecraftClient.getInstance().setScreen(gui);
+            };
+         }
+         out.add(new ExportedModule(m.name, m.description == null ? "" : m.description, getCategoryForModule(m.name), toggle, () -> on[0], settings));
+      }
+      return out;
    }
 
    private void updateThemeColors() {
@@ -475,21 +714,158 @@ public class ClickGuiScreen extends Screen {
       this.modules
          .add(
             new ClickGuiScreen.ModuleInfo(
+                  "Did I Get Robbed",
+                  () -> VoidCyanClient.isRobbedCheckEnabled = !VoidCyanClient.isRobbedCheckEnabled,
+                  VoidCyanClient.isRobbedCheckEnabled,
+                  () -> this.client.setScreen(new RobbedCheckSettingsScreen(this))
+               )
+               .desc("Shows what went missing from a chest since you last closed it")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Custom Hotbar",
+                  () -> VoidCyanClient.isCustomHotbarEnabled = !VoidCyanClient.isCustomHotbarEnabled,
+                  VoidCyanClient.isCustomHotbarEnabled,
+                  () -> this.client.setScreen(new CustomHotbarSettingsScreen(this))
+               )
+               .desc("Stats panel for health, food, armor and XP above a restyled hotbar")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Hotbar Keys",
+                  () -> VoidCyanClient.isHotbarKeysEnabled = !VoidCyanClient.isHotbarKeysEnabled,
+                  VoidCyanClient.isHotbarKeysEnabled,
+                  () -> this.client.setScreen(new HotbarKeysSettingsScreen(this))
+               )
+               .desc("Shows the key for each hotbar slot")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Heal Counter",
+                  () -> VoidCyanClient.isHealCounterEnabled = !VoidCyanClient.isHealCounterEnabled,
+                  VoidCyanClient.isHealCounterEnabled,
+                  () -> this.client.setScreen(new HealCounterSettingsScreen(this)),
+                  () -> {
+                     VoidCyanClient.healCounterX = 10;
+                     VoidCyanClient.healCounterY = 200;
+                     VoidCyanClient.healCounterScale = 1.0F;
+                     VoidCyanClient.markConfigDirty();
+                  }
+               )
+               .desc("Shows how many healing potions and soups you have left")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Supplies HUD",
+                  () -> com.voidcyan.client.module.SuppliesHud.enabled = !com.voidcyan.client.module.SuppliesHud.enabled,
+                  com.voidcyan.client.module.SuppliesHud.enabled,
+                  () -> this.client.setScreen(new SuppliesHudSettingsScreen(this)),
+                  () -> {
+                     com.voidcyan.client.module.SuppliesHud.x = 10;
+                     com.voidcyan.client.module.SuppliesHud.y = 260;
+                     com.voidcyan.client.module.SuppliesHud.scale = 1.0F;
+                     VoidCyanClient.markConfigDirty();
+                  }
+               )
+               .desc("Pearls, golden apples, XP bottles, crystals and totems left, in one row")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Elytra HUD",
+                  () -> com.voidcyan.client.module.ElytraHud.enabled = !com.voidcyan.client.module.ElytraHud.enabled,
+                  com.voidcyan.client.module.ElytraHud.enabled,
+                  () -> this.client.setScreen(new ElytraHudSettingsScreen(this)),
+                  () -> {
+                     com.voidcyan.client.module.ElytraHud.x = 10;
+                     com.voidcyan.client.module.ElytraHud.y = 300;
+                     com.voidcyan.client.module.ElytraHud.scale = 1.0F;
+                     VoidCyanClient.markConfigDirty();
+                  }
+               )
+               .desc("Speed, height, elytra durability and rockets left while you fly")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Shield Timer",
+                  () -> com.voidcyan.client.module.ShieldTimer.enabled = !com.voidcyan.client.module.ShieldTimer.enabled,
+                  com.voidcyan.client.module.ShieldTimer.enabled,
+                  () -> this.client.setScreen(new ShieldTimerSettingsScreen(this)),
+                  () -> {
+                     com.voidcyan.client.module.ShieldTimer.x = 10;
+                     com.voidcyan.client.module.ShieldTimer.y = 220;
+                     com.voidcyan.client.module.ShieldTimer.scale = 1.0F;
+                     VoidCyanClient.markConfigDirty();
+                  }
+               )
+               .desc("After you axe someone's shield, shows how long it stays disabled")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Kill Feed",
+                  () -> com.voidcyan.client.module.KillFeed.enabled = !com.voidcyan.client.module.KillFeed.enabled,
+                  com.voidcyan.client.module.KillFeed.enabled,
+                  () -> this.client.setScreen(new KillFeedSettingsScreen(this)),
+                  () -> {
+                     com.voidcyan.client.module.KillFeed.x = 10;
+                     com.voidcyan.client.module.KillFeed.y = 120;
+                     com.voidcyan.client.module.KillFeed.scale = 1.0F;
+                     VoidCyanClient.markConfigDirty();
+                  }
+               )
+               .desc("A corner list of who killed whom and with what, from the death messages")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Kill Streak",
+                  () -> com.voidcyan.client.module.KillStreak.enabled = !com.voidcyan.client.module.KillStreak.enabled,
+                  com.voidcyan.client.module.KillStreak.enabled,
+                  () -> this.client.setScreen(new KillStreakSettingsScreen(this)),
+                  () -> {
+                     com.voidcyan.client.module.KillStreak.x = 10;
+                     com.voidcyan.client.module.KillStreak.y = 170;
+                     com.voidcyan.client.module.KillStreak.scale = 1.0F;
+                     VoidCyanClient.markConfigDirty();
+                  }
+               )
+               .desc("Kills since your last death, with a pop on each new kill")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Light Level Overlay",
+                  () -> com.voidcyan.client.module.LightLevelOverlay.enabled = !com.voidcyan.client.module.LightLevelOverlay.enabled,
+                  com.voidcyan.client.module.LightLevelOverlay.enabled,
+                  () -> this.client.setScreen(new LightLevelOverlaySettingsScreen(this))
+               )
+               .desc("Marks the blocks around you where mobs can spawn")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Session Recap",
+                  () -> com.voidcyan.client.module.SessionRecap.enabled = !com.voidcyan.client.module.SessionRecap.enabled,
+                  com.voidcyan.client.module.SessionRecap.enabled,
+                  () -> this.client.setScreen(new SessionRecapSettingsScreen(this))
+               )
+               .desc("A summary card of your session when you leave a server")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
                   "Chat",
                   () -> VoidCyanClient.isChatModuleEnabled = !VoidCyanClient.isChatModuleEnabled,
                   VoidCyanClient.isChatModuleEnabled,
                   () -> this.client.setScreen(new ChatSettingsScreen(this))
                )
-               .desc("History, range filter, bubbles, repeat compaction, word filter")
-         );
-      this.modules
-         .add(
-            new ClickGuiScreen.ModuleInfo(
-                  "Persistent Chat",
-                  () -> VoidCyanClient.isChatPersistEnabled = !VoidCyanClient.isChatPersistEnabled,
-                  VoidCyanClient.isChatPersistEnabled
-               )
-               .desc("Keeps chat messages when you leave and rejoin")
+               .desc("Timestamps, mentions, click to copy, history, range filter, bubbles, repeat stacking")
          );
       this.modules
          .add(
@@ -632,6 +1008,36 @@ public class ClickGuiScreen extends Screen {
       this.modules
          .add(
             new ClickGuiScreen.ModuleInfo(
+                  "Hurt Time",
+                  () -> VoidCyanClient.isHurtTimeEnabled = !VoidCyanClient.isHurtTimeEnabled,
+                  VoidCyanClient.isHurtTimeEnabled,
+                  () -> this.client.setScreen(new HurtTimeSettingsScreen(this))
+               )
+               .desc("Tints entities a color during their hurt time")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Hand Shader",
+                  () -> VoidCyanClient.isHandShaderEnabled = !VoidCyanClient.isHandShaderEnabled,
+                  VoidCyanClient.isHandShaderEnabled,
+                  () -> this.client.setScreen(new HandShaderSettingsScreen(this))
+               )
+               .desc("Tinted, see-through first-person hand and items")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Player Shader",
+                  () -> VoidCyanClient.isPlayerShaderEnabled = !VoidCyanClient.isPlayerShaderEnabled,
+                  VoidCyanClient.isPlayerShaderEnabled,
+                  () -> this.client.setScreen(new PlayerShaderSettingsScreen(this))
+               )
+               .desc("Colored glow outline around players")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
                   "Totem Pop Color",
                   () -> VoidCyanClient.isTotemPopColorEnabled = !VoidCyanClient.isTotemPopColorEnabled,
                   VoidCyanClient.isTotemPopColorEnabled,
@@ -662,12 +1068,12 @@ public class ClickGuiScreen extends Screen {
       this.modules
          .add(
             new ClickGuiScreen.ModuleInfo(
-                  "Damage Hearts",
+                  "Hit Marker",
                   () -> VoidCyanClient.isDamageHeartsEnabled = !VoidCyanClient.isDamageHeartsEnabled,
                   VoidCyanClient.isDamageHeartsEnabled,
                   () -> this.client.setScreen(new DamageHeartsSettingsScreen(this))
                )
-               .desc("Shows floating hearts for damage dealt")
+               .desc("Floating hearts and damage numbers when you hit something")
          );
       this.modules
          .add(
@@ -702,7 +1108,7 @@ public class ClickGuiScreen extends Screen {
       this.modules
          .add(
             new ClickGuiScreen.ModuleInfo(
-                  "Attack Indicator",
+                  "Attack Aura",
                   () -> VoidCyanClient.attackIndicatorEnabled = !VoidCyanClient.attackIndicatorEnabled,
                   VoidCyanClient.attackIndicatorEnabled,
                   () -> this.client.setScreen(new TargetIndicatorSettingsScreen(this))
@@ -778,6 +1184,54 @@ public class ClickGuiScreen extends Screen {
       this.modules
          .add(
             new ClickGuiScreen.ModuleInfo(
+                  "Item Notifications",
+                  () -> VoidCyanClient.isItemNotifEnabled = !VoidCyanClient.isItemNotifEnabled,
+                  VoidCyanClient.isItemNotifEnabled,
+                  () -> this.client.setScreen(new ItemNotificationsSettingsScreen(this)),
+                  () -> {
+                     VoidCyanClient.itemNotifX = 10;
+                     VoidCyanClient.itemNotifY = 160;
+                     VoidCyanClient.itemNotifScale = 1.0F;
+                     VoidCyanClient.markConfigDirty();
+                  }
+               )
+               .desc("Shows a card for items you pick up")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Action Delay",
+                  () -> VoidCyanClient.isActionDelayEnabled = !VoidCyanClient.isActionDelayEnabled,
+                  VoidCyanClient.isActionDelayEnabled,
+                  () -> this.client.setScreen(new ActionDelaySettingsScreen(this)),
+                  () -> {
+                     VoidCyanClient.actionDelayX = 10;
+                     VoidCyanClient.actionDelayY = 260;
+                     VoidCyanClient.actionDelayScale = 0.8F;
+                     VoidCyanClient.markConfigDirty();
+                  }
+               )
+               .desc("Shows your item switch delay and ping per action")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Ground Distance",
+                  () -> VoidCyanClient.isGroundDistEnabled = !VoidCyanClient.isGroundDistEnabled,
+                  VoidCyanClient.isGroundDistEnabled,
+                  () -> this.client.setScreen(new GroundDistanceSettingsScreen(this)),
+                  () -> {
+                     VoidCyanClient.groundDistX = 10;
+                     VoidCyanClient.groundDistY = 230;
+                     VoidCyanClient.groundDistScale = 1.0F;
+                     VoidCyanClient.markConfigDirty();
+                  }
+               )
+               .desc("Shows how many blocks you are above the ground")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
                   "Saturation",
                   () -> VoidCyanClient.isAppleSkinEnabled = !VoidCyanClient.isAppleSkinEnabled,
                   VoidCyanClient.isAppleSkinEnabled,
@@ -826,6 +1280,16 @@ public class ClickGuiScreen extends Screen {
                   }
                )
                .desc("Shows server ticks per second")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Dynamic Island",
+                  () -> com.voidcyan.client.module.IslandHud.enabled = !com.voidcyan.client.module.IslandHud.enabled,
+                  com.voidcyan.client.module.IslandHud.enabled,
+                  () -> this.client.setScreen(new IslandSettingsScreen(this))
+               )
+               .desc("Pill at the top: time, ping, FPS, modules, CPS, RAM, server; pops up on toggles")
          );
       this.modules
          .add(
@@ -906,6 +1370,94 @@ public class ClickGuiScreen extends Screen {
                   }
                )
                .desc("Shows the biome you are standing in")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "World Environment",
+                  () -> VoidCyanClient.isWorldEnvEnabled = !VoidCyanClient.isWorldEnvEnabled,
+                  VoidCyanClient.isWorldEnvEnabled,
+                  () -> this.client.setScreen(new WorldEnvironmentSettingsScreen(this))
+               )
+               .desc("Money, sakura petals, rain, leaves or snow falling around you")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Drugs",
+                  () -> com.voidcyan.client.module.Drugs.enabled = !com.voidcyan.client.module.Drugs.enabled,
+                  com.voidcyan.client.module.Drugs.enabled,
+                  () -> this.client.setScreen(new DrugsSettingsScreen(this))
+               )
+               .desc("Sunflower fields, a wobbling screen and rainbow colors everywhere")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Custom Sky",
+                  () -> com.voidcyan.client.module.CustomSky.enabled = !com.voidcyan.client.module.CustomSky.enabled,
+                  com.voidcyan.client.module.CustomSky.enabled,
+                  () -> this.client.setScreen(new CustomSkySettingsScreen(this))
+               )
+               .desc("Replaces the sky: sunset, galaxy, aurora, cotton candy, deep space and more")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Meteor Shower",
+                  () -> com.voidcyan.client.module.CustomSky.meteors = !com.voidcyan.client.module.CustomSky.meteors,
+                  com.voidcyan.client.module.CustomSky.meteors,
+                  () -> this.client.setScreen(new MeteorShowerSettingsScreen(this))
+               )
+               .desc("Shooting stars streak across any sky, custom or not")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Donut Regions",
+                  () -> VoidCyanClient.isDonutRegionsEnabled = !VoidCyanClient.isDonutRegionsEnabled,
+                  VoidCyanClient.isDonutRegionsEnabled,
+                  () -> this.client.setScreen(new DonutRegionsSettingsScreen(this)),
+                  () -> {
+                     VoidCyanClient.donutRegionsX = 10;
+                     VoidCyanClient.donutRegionsY = 10;
+                     VoidCyanClient.donutRegionsScale = 1.0F;
+                     VoidCyanClient.markConfigDirty();
+                  }
+               )
+               .desc("Shows which DonutSMP region you are in on a 9x9 map")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Minimap",
+                  () -> com.voidcyan.client.module.Minimap.enabled = !com.voidcyan.client.module.Minimap.enabled,
+                  com.voidcyan.client.module.Minimap.enabled,
+                  () -> this.client.setScreen(new MinimapSettingsScreen(this)),
+                  () -> {
+                     com.voidcyan.client.module.Minimap.x = -1;
+                     com.voidcyan.client.module.Minimap.y = 6;
+                     com.voidcyan.client.module.Minimap.scale = 1.0F;
+                     VoidCyanClient.markConfigDirty();
+                  }
+               )
+               .desc("Live map of the land around you with players, mobs, waypoints and a cave view")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Now Playing",
+                  () -> com.voidcyan.client.module.NowPlaying.enabled = !com.voidcyan.client.module.NowPlaying.enabled,
+                  com.voidcyan.client.module.NowPlaying.enabled,
+                  () -> this.client.setScreen(new NowPlayingSettingsScreen(this)),
+                  () -> {
+                     com.voidcyan.client.module.NowPlaying.x = 6;
+                     com.voidcyan.client.module.NowPlaying.y = 80;
+                     com.voidcyan.client.module.NowPlaying.scale = 1.0F;
+                     VoidCyanClient.markConfigDirty();
+                  }
+               )
+               .desc("Spotify or any music: song, cover and progress on your HUD, synced lyrics in the sky")
          );
       this.modules
          .add(
@@ -1127,7 +1679,7 @@ public class ClickGuiScreen extends Screen {
                      VoidCyanClient.markConfigDirty();
                   }
                )
-               .desc("Tracks totems of undying in inventory")
+               .desc("Totems left in your inventory, plus Pop Tags: each player's pop count over their head")
          );
       this.modules
          .add(
@@ -1308,12 +1860,52 @@ public class ClickGuiScreen extends Screen {
       this.modules
          .add(
             new ClickGuiScreen.ModuleInfo(
+                  "3D UI",
+                  () -> VoidCyanClient.is3dUiEnabled = !VoidCyanClient.is3dUiEnabled,
+                  VoidCyanClient.is3dUiEnabled,
+                  () -> this.client.setScreen(new ThreeDUiSettingsScreen(this))
+               )
+               .desc("Chests, your inventory and every container open as a panel turned in 3D")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
                   "Player Effect",
                   () -> VoidCyanClient.isPlayerEffectEnabled = !VoidCyanClient.isPlayerEffectEnabled,
                   VoidCyanClient.isPlayerEffectEnabled,
                   () -> this.client.setScreen(new PlayerEffectSettingsScreen(this))
                )
                .desc("Ground circle, jump rings, hit particles and hit effects")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "HUD Animations",
+                  () -> com.voidcyan.client.module.HudAnim.enabled = !com.voidcyan.client.module.HudAnim.enabled,
+                  com.voidcyan.client.module.HudAnim.enabled,
+                  () -> this.client.setScreen(new HudAnimSettingsScreen(this))
+               )
+               .desc("Animates scoreboard numbers, chat, tab list, titles, action bar, boss bars and item names")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Force Aura",
+                  () -> com.voidcyan.client.cosmetic.Cosmetics.forceEnabled = !com.voidcyan.client.cosmetic.Cosmetics.forceEnabled,
+                  com.voidcyan.client.cosmetic.Cosmetics.forceEnabled,
+                  () -> this.client.setScreen(new ForceAuraSettingsScreen(this))
+               )
+               .desc("A 3D aura around you: bubble, shields, flames, galaxy, spirit orbs, elements")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
+                  "Emotes",
+                  () -> com.voidcyan.client.cosmetic.Emotes.enabled = !com.voidcyan.client.cosmetic.Emotes.enabled,
+                  com.voidcyan.client.cosmetic.Emotes.enabled,
+                  () -> this.uiTestCosmetics(27)
+               )
+               .desc("An emote wheel on a key: AK Spray, Money Spread, Maybach Bounce and more. Set it up in Cosmetics > Animations > Emotes")
          );
       this.modules
          .add(
@@ -1363,6 +1955,16 @@ public class ClickGuiScreen extends Screen {
       this.modules
          .add(
             new ClickGuiScreen.ModuleInfo(
+                  "Kill Effects",
+                  () -> com.voidcyan.client.module.KillEffects.enabled = !com.voidcyan.client.module.KillEffects.enabled,
+                  com.voidcyan.client.module.KillEffects.enabled,
+                  () -> this.client.setScreen(new KillEffectsSettingsScreen(this))
+               )
+               .desc("Portal, disintegrate, swords, ice shatter or black hole on players you kill")
+         );
+      this.modules
+         .add(
+            new ClickGuiScreen.ModuleInfo(
                   "Transparent Shield",
                   () -> VoidCyanClient.isTransparentShieldEnabled = !VoidCyanClient.isTransparentShieldEnabled,
                   VoidCyanClient.isTransparentShieldEnabled,
@@ -1370,18 +1972,25 @@ public class ClickGuiScreen extends Screen {
                )
                .desc("Makes the held shield transparent")
          );
-   }
-
-   private void initFriends() {
-      this.friends.clear();
-
-      for (String f : VoidCyanClient.friends) {
-         this.friends.add(new ClickGuiScreen.Friend(f));
+      // The 28-module batch (com.voidcyan.client.more)
+      for (int i = 0; i < com.voidcyan.client.more.MoreModules.NAMES.length; i++) {
+         final int k = i;
+         com.voidcyan.client.more.Pos pos = com.voidcyan.client.more.MoreModules.posOf(k);
+         Runnable resetPos = pos == null ? null : () -> {
+            pos.reset();
+            VoidCyanClient.markConfigDirty();
+         };
+         ClickGuiScreen.ModuleInfo info = resetPos == null
+            ? new ClickGuiScreen.ModuleInfo(com.voidcyan.client.more.MoreModules.NAMES[k], () -> com.voidcyan.client.more.MoreModules.toggle(k),
+               com.voidcyan.client.more.MoreModules.on[k], () -> this.client.setScreen(new com.voidcyan.client.more.MoreModulesScreen(this, k)))
+            : new ClickGuiScreen.ModuleInfo(com.voidcyan.client.more.MoreModules.NAMES[k], () -> com.voidcyan.client.more.MoreModules.toggle(k),
+               com.voidcyan.client.more.MoreModules.on[k], () -> this.client.setScreen(new com.voidcyan.client.more.MoreModulesScreen(this, k)), resetPos);
+         this.modules.add(info.desc(com.voidcyan.client.more.MoreModules.DESC[k]));
       }
    }
 
    private void initScreenshots() {
-      File screenshotsDir = new File("screenshots");
+      File screenshotsDir = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("screenshots").toFile();
       if (screenshotsDir.exists() && screenshotsDir.isDirectory()) {
          File[] files = screenshotsDir.listFiles();
          if (files != null) {
@@ -1405,7 +2014,7 @@ public class ClickGuiScreen extends Screen {
          File[] files = dir.listFiles();
          if (files != null) {
             for (File f : files) {
-               if (f.isDirectory() || f.getName().toLowerCase().matches(".*\\.(png|jpg|jpeg|mp4)$")) {
+               if (f.isDirectory() || f.getName().toLowerCase().matches(".*\\.(png|jpg|jpeg|gif|mp4|mov|m4v)$")) {
                   this.backgroundFiles.add(new ClickGuiScreen.BackgroundFile(f.getName(), f));
                }
             }
@@ -1414,6 +2023,17 @@ public class ClickGuiScreen extends Screen {
    }
 
    public void renderBackground(DrawContext context, int mouseX, int mouseY, float deltaTicks) {
+      // Opened from the title screen: the menu's scene (or the panorama) behind the window instead of black
+      com.voidcyan.client.menu.MainMenu.drawBehindGui(context, () -> {
+         // the panorama fills this.width x this.height, which here is the GUI's own logical size, not the window's
+         int lw = this.width, lh = this.height;
+         this.width = this.client.getWindow().getScaledWidth();
+         this.height = this.client.getWindow().getScaledHeight();
+         this.renderPanoramaBackground(context, deltaTicks);
+         this.width = lw;
+         this.height = lh;
+      });
+
       if (VoidCyanClient.clickGuiBgEnabled && VoidCyanClient.guiBackgroundImagePath != null && !VoidCyanClient.guiBackgroundImagePath.isEmpty()) {
          float scaleFactor = this.client != null ? this.client.getWindow().getScaleFactor() : 1.0F;
          if (!VoidCyanClient.guiBackgroundImagePath.equals(this.loadedBackgroundPath) || Math.abs(scaleFactor - this.lastScaleFactor) > 0.01F) {
@@ -1445,44 +2065,111 @@ public class ClickGuiScreen extends Screen {
       double mx = GuiScaleManager.toLogical((double)mouseX);
       double my = GuiScaleManager.toLogical((double)mouseY);
       this.updateAnimations(deltaTicks);
-      float openProgress = Math.min(1.0F, (float)(System.currentTimeMillis() - this.openTime) / Math.max(1.0F, (float)VoidCyanClient.guiAnimationDurationMs));
-      openProgress = this.easeOutCubic(openProgress);
+      GuiParts.beginFrame();
+      if (this.custPanel != null) {
+         this.custAnim = this.custOpen ? Math.min(1.0F, this.custAnim + 0.12F * this.frameScale) : Math.max(0.0F, this.custAnim - 0.12F * this.frameScale);
+         if (!this.custOpen && this.custAnim <= 0.0F) this.custPanel = null;
+      }
+      float rawOpen = Math.min(1.0F, (float)(System.currentTimeMillis() - this.openTime) / Math.max(1.0F, (float)VoidCyanClient.guiAnimationDurationMs));
+      float openProgress = this.easeOutCubic(rawOpen);
+      boolean depth = threeD();
+      // 3D: the window flips in (overshooting a little) instead of growing; closing plays it backwards
+      float flip = depth ? easeOutBack(rawOpen) : 1.0F;
+      boolean finishClose = false;
+      if (this.closing) {
+         float cp = Math.min(1.0F, (System.currentTimeMillis() - this.closeAt) / 190.0F);
+         openProgress = Math.min(openProgress, 1.0F - this.easeOutCubic(cp));
+         flip = Math.min(flip, 1.0F - cp * cp);
+         finishClose = cp >= 1.0F;
+      }
 
       // Floating particles behind the window.
       if (this.showParticles) {
          this.renderFloatingParticles(context);
       }
 
-      int primary = VoidCyanClient.getPrimaryColor();
-      float grow = Math.min(1.0F, 0.55F + openProgress * 0.45F);
-      int winW = (int)(Math.min(this.width - 24, Math.max(GuiStyle.square() ? 560 : 640, this.width * (GuiStyle.square() ? 62 : 62) / 100)) * grow);
-      int winH = (int)(Math.min(this.height - 24, Math.max(GuiStyle.square() ? 340 : 360, this.height * (GuiStyle.square() ? 66 : 72) / 100)) * grow);
+      int primary = GuiLook.accent();
+      // 3D keeps the layout full size and animates with a transform instead (so clicks line up once it's open)
+      float grow = depth ? 1.0F : Math.min(1.0F, 0.55F + openProgress * 0.45F);
+      GuiStyle.WINDOW_RADIUS = Math.max(0, Math.min(40, GuiLook.windowRadius));
+      GuiStyle.SIDEBAR_W = Math.max(100, Math.min(280, GuiLook.sidebarWidth));
+      float wk = GuiLook.windowWidth / 62.0F, hk = GuiLook.windowHeight / 72.0F;
+      int winW = (int)(Math.min(this.width - 24, Math.max((GuiStyle.square() ? 560 : 640) * wk, this.width * GuiLook.windowWidth / 100.0F)) * grow);
+      int winH = (int)(Math.min(this.height - 24, Math.max((GuiStyle.square() ? 340 : 360) * hk, this.height * (GuiStyle.square() ? GuiLook.windowHeight - 6 : GuiLook.windowHeight) / 100.0F)) * grow);
       int winX = (this.width - winW) / 2;
       int winY = (this.height - winH) / 2;
+      if (this.custAnim > 0.0F) {
+         // Make room for the customizer panel: the window slides left, and narrows when it would still sit under the panel
+         float e = easeCust(this.custAnim);
+         int room = this.width - GuiCustomizerPanel.W - 24;
+         int fitW = Math.min(winW, Math.max(room - 12, GuiStyle.SIDEBAR_W + 300));
+         winW = Math.round(winW + (fitW - winW) * e);
+         int baseX = (this.width - winW) / 2;
+         int shifted = Math.max(12, Math.min(baseX, room - winW));
+         winX = Math.round(baseX + (shifted - baseX) * e);
+      }
       this.windowX = winX;
       this.windowY = winY;
       this.windowW = winW;
       this.windowH = winH;
+      if (GuiLook.backdropDim > 0) context.fill(0, 0, this.width, this.height, (int)(openProgress * GuiLook.backdropDim * 2.55F) << 24);
       if (GuiStyle.square()) {
-         this.applyBlur(context);
-         context.fill(0, 0, this.width, this.height, (int)(openProgress * 120.0F) << 24 | 0x05070B);
+         if (GuiLook.squareBlur && !previewing) this.applyBlur(context);
+         context.fill(0, 0, this.width, this.height, (int)(openProgress * Math.min(100, GuiLook.squareDim) * 2.55F) << 24 | 0x05070B);
       }
 
-      GuiStyle.drawWindow(context, winX, winY, winW, winH, primary, openProgress);
-      context.enableScissor(winX + 1, winY + 1, winX + winW - 1, winY + winH - 1);
+      if (!GuiStyle.orbitSkin) this.renderBackEffects(context, primary, openProgress);
 
       int mix = (int)mx;
       int miy = (int)my;
+      boolean flipPushed = false;
+      if (depth) {
+         if (Math.abs(flip - 1.0F) > 0.001F) {
+            // Fake perspective: tilted, squashed and lower at the start, popping flat into place
+            float wcx = winX + winW / 2.0F, wcy = winY + winH / 2.0F;
+            context.getMatrices().pushMatrix();
+            context.getMatrices().translate(wcx, wcy + (1.0F - flip) * 30.0F);
+            context.getMatrices().rotate((1.0F - flip) * -0.07F);
+            context.getMatrices().scale(0.9F + 0.1F * flip, 0.45F + 0.55F * flip);
+            context.getMatrices().translate(-wcx, -wcy);
+            flipPushed = true;
+         }
+
+         this.drawFloatingShadow(context, winX, winY, winW, winH, mix, miy, openProgress);
+      }
+
+      GuiParts.mark(GuiParts.WINDOW, winX, winY, winW, winH);
+      GuiParts.cur = GuiParts.WINDOW;
+      GuiStyle.drawWindow(context, winX, winY, winW, winH, GuiAtmosphere.active() ? GuiAtmosphere.accent() : primary, openProgress);
+      GuiParts.cur = -1;
+      if (!GuiStyle.orbitSkin && GuiLook.edgeLine > 0) this.drawEdgeLine(context, winX, winY, winW, winH, primary, openProgress);
+      GuiAtmosphere.render(context, winX, winY, winW, winH, mix, miy, openProgress);
+      Environment.renderBackground(context, openProgress, mix, miy, winX, winY, winW, winH);
+      context.enableScissor(winX + 1, winY + 1, winX + winW - 1, winY + winH - 1);
+
       if (!GuiStyle.orbitSkin) this.renderAnimatedSidebar(context, mix, miy, openProgress, winX, winY, winW, winH);
       this.renderAnimatedContent(context, mix, miy, openProgress, winX, winY, winW, winH);
       context.disableScissor();
       if (GuiStyle.orbitSkin) {
          boolean hov = GuiStyle.inRect(mix, miy, winX + winW - 66, winY + 8, 58, 16);
-         GuiStyle.roundedBordered(context, winX + winW - 66, winY + 8, 58, 16, 4, hov ? 0xFF3A2A5A : 0xFF241838, 0xFF000000 | (primary & 0xFFFFFF));
-         GuiStyle.textCentered(context, this.textRenderer, "< ORBIT", winX + winW - 37, winY + 12, 0xFFFFFFFF);
+         boolean orbitHost = this.parent instanceof OrbitGuiScreen;
+         int backFill = orbitHost ? (hov ? 0xFF3A2A5A : 0xFF241838) : 0xFF000000 | GuiStyle.blend(GuiStyle.hostTint, 0xFFFFFF, hov ? 0.24F : 0.12F);
+         GuiStyle.roundedBordered(context, winX + winW - 66, winY + 8, 58, 16, 4, backFill, 0xFF000000 | (primary & 0xFFFFFF));
+         GuiStyle.textCentered(context, this.textRenderer, GuiStyle.hostLabel, winX + winW - 37, winY + 12, 0xFFFFFFFF);
       }
 
+      if (flipPushed) context.getMatrices().popMatrix();
+
+      Environment.render(context, this.width, this.height, openProgress, mix, miy, winX, winY, winW, winH);
       if (this.inlineSettings != null && this.currentTab != 0) this.closeInlineSettings();
+      if (this.currentTab == 3) {
+         GuiTypeDropdown.renderList(context, this.textRenderer, mix, miy, primary);
+      } else {
+         GuiTypeDropdown.close();
+      }
+
+      if (this.custPanel != null && !previewing) this.renderCustomizerPanel(context, mix, miy);
+
       // Color picker modal draws above the window content, in logical space.
       if (this.colorModal != null) {
          if (!this.colorModal.isOpen()) {
@@ -1495,14 +2182,91 @@ public class ClickGuiScreen extends Screen {
       }
 
       context.getMatrices().popMatrix();
+      // Flip-out finished: now actually close
+      if (finishClose) this.finishClose();
+   }
+
+   private static float easeCust(float t) {
+      float u = 1.0F - Math.max(0.0F, Math.min(1.0F, t));
+      return 1.0F - u * u * u;
+   }
+
+   /** GUI Customizer, right-click mode: outlines on the hovered and selected parts, and the panel sliding in on the right. */
+   private void renderCustomizerPanel(DrawContext context, int mx, int my) {
+      float e = easeCust(this.custAnim);
+      int pw = GuiCustomizerPanel.W;
+      int px = this.width - Math.round((pw + 12) * e);
+      boolean modal = this.colorModal != null && this.colorModal.isOpen();
+      if (this.custOpen) {
+         int acc = GuiLook.accent() & 0xFFFFFF;
+         int hov = modal || GuiStyle.inRect(mx, my, px, 12, pw, this.height - 24) ? -1 : GuiParts.at(mx, my);
+         if (hov >= 0 && hov != this.custPanel.part) GuiParts.highlight(context, this.textRenderer, hov, (int)(e * 160.0F) << 24 | 0xFFFFFF, true);
+         GuiParts.highlight(context, this.textRenderer, this.custPanel.part, (int)(e * 255.0F) << 24 | acc, true);
+      }
+      this.custPanel.render(context, this.textRenderer, modal ? -1000 : mx, modal ? -1000 : my, px, 12, pw, this.height - 24);
+   }
+
+   /** Opens the GUI Customizer on a part: its own screen with a live preview, or the panel on the right of this GUI. */
+   void openCustomizer(int part) {
+      if (GuiParts.editorMode == 0) {
+         this.client.setScreen(new GuiCustomizerScreen(this, part));
+         return;
+      }
+      if (this.custPanel == null) {
+         this.custPanel = new GuiCustomizerPanel(new GuiCustomizerPanel.Host() {
+            @Override
+            public void openPicker(ColorPickerModal picker) {
+               ClickGuiScreen.this.colorModal = picker;
+            }
+
+            @Override
+            public void closeCustomizer() {
+               ClickGuiScreen.this.closeCustomizerPanel();
+            }
+
+            @Override
+            public void openFullEditor() {
+               ClickGuiScreen.this.closeCustomizerPanel();
+               ClickGuiScreen.this.client.setScreen(new GuiLookScreen(ClickGuiScreen.this));
+            }
+         }, part);
+      } else {
+         this.custPanel.select(part);
+      }
+      this.custOpen = true;
+   }
+
+   private void closeCustomizerPanel() {
+      if (!this.custOpen) return;
+      this.custOpen = false;
+      VoidCyanClient.saveConfig();
+   }
+
+   /** Clicks on the customizer panel, and right-clicks on parts of the GUI that open it or pick another part. */
+   private boolean handleCustomizerClick(double mx, double my, int button) {
+      if (previewing) return false;
+      if (this.custOpen && this.custPanel != null && this.custPanel.mouseClicked(mx, my, button)) return true;
+      if (button != 1) return false;
+      int p = GuiParts.at(mx, my);
+      if (p < 0) return false;
+      if (this.custOpen && this.custPanel != null) {
+         this.custPanel.select(p);
+         return true;
+      }
+      // Right-click on a module card still opens its settings. Side Preview mode opens the customizer screen on the part
+      if (p == GuiParts.CARDS) return false;
+      if (this.currentTab != 0 && p != GuiParts.BRAND && p != GuiParts.SIDEBAR && p != GuiParts.CATEGORIES && p != GuiParts.PROFILE && p != GuiParts.WINDOW) return false;
+      this.openCustomizer(p);
+      return true;
    }
 
    private void updateAnimations(float delta) {
       long now = System.currentTimeMillis();
       long elapsedMs = this.lastAnimationUpdateTime == 0L ? 16L : Math.max(1L, now - this.lastAnimationUpdateTime);
+      this.frameScale = Math.max(0.0F, Math.min(4.0F, elapsedMs / 16.667F));
       this.lastAnimationUpdateTime = now;
       if (VoidCyanClient.rgbChromaEnabled || "Rainbow".equalsIgnoreCase(VoidCyanClient.colorTheme)) {
-         this.primaryColor = VoidCyanClient.getPrimaryColor();
+         this.primaryColor = GuiLook.accent();
          this.secondaryColor = VoidCyanClient.getSecondaryColor();
       }
       float durationMs = Math.max(50.0F, (float)VoidCyanClient.guiAnimationDurationMs);
@@ -1510,10 +2274,12 @@ public class ClickGuiScreen extends Screen {
       this.sidebarAnimation = this.sidebarAnimation + (1.0F - this.sidebarAnimation) * animationSpeed;
       this.contentAnimation = this.contentAnimation + (1.0F - this.contentAnimation) * animationSpeed * 0.8F;
       if (this.currentTab != this.targetTab) {
-         this.tabTransition += animationSpeed * 2.0F;
+         // ~140ms to leave the old tab (it sinks back and fades), then the new one comes forward
+         this.tabTransition += elapsedMs / 140.0F;
          if (this.tabTransition >= 1.0F) {
             this.currentTab = this.targetTab;
             this.tabTransition = 0.0F;
+            this.tabSwitchedAt = System.currentTimeMillis();
             this.scrollOffset = 0;
             this.targetScrollOffset = 0;
          }
@@ -1521,10 +2287,16 @@ public class ClickGuiScreen extends Screen {
 
       if (this.scrollOffset != this.targetScrollOffset) {
          float diff = this.targetScrollOffset - this.scrollOffset;
-         this.scrollOffset += (int)(diff * animationSpeed * 3.0F);
-         if (Math.abs(diff) < 2.0F) {
-            this.scrollOffset = this.targetScrollOffset;
+         // 3x the base rate, kept <= 1 so long frames can't overshoot and oscillate
+         float rest = 1.0F - animationSpeed;
+         float scrollStep = 1.0F - rest * rest * rest;
+         int move = Math.round(diff * scrollStep);
+         // Always move at least 1px so short frames can't leave it stuck just short of the target.
+         if (move == 0 || Math.abs(diff) < 2.0F) {
+            move = Math.abs(diff) < 2.0F ? (int)diff : (int)Math.signum(diff);
          }
+
+         this.scrollOffset += move;
       }
 
       if (this.modules.size() != this.lastModuleCount) {
@@ -1548,10 +2320,6 @@ public class ClickGuiScreen extends Screen {
          }
       }
 
-      for (ClickGuiScreen.Friend friend : this.friends) {
-         friend.animationProgress = friend.animationProgress + (1.0F - friend.animationProgress) * animationSpeed;
-      }
-
       for (ClickGuiScreen.Screenshot screenshot : this.screenshots) {
          screenshot.animationProgress = screenshot.animationProgress + (1.0F - screenshot.animationProgress) * animationSpeed;
       }
@@ -1561,82 +2329,209 @@ public class ClickGuiScreen extends Screen {
       return 1.0F - (float)Math.pow(1.0F - t, 3.0);
    }
 
-   private static final int SQ_CAT_TOP = 70;
+   /** Top of the first sidebar category button, below the brand row. */
+   private static int sqCatTop() {
+      return Math.max(20, GuiLook.catTop);
+   }
    private static final int SQ_CAT_STEP = 27;
 
    private int sqCatStep(int winH) {
-      return Math.max(20, Math.min(SQ_CAT_STEP, (winH - 12 - SQ_CARD_H - 8 - SQ_CAT_TOP) / MODULE_CATEGORIES.length));
+      int h = sqCatH();
+      return Math.max(h + 1, Math.min(h + Math.max(0, GuiLook.catButtonSpacing), (winH - 12 - sqCardH() - 8 - sqCatTop()) / MODULE_CATEGORIES.length));
    }
-   private static final int SQ_CARD_H = 76;
+
+   /** Height of a sidebar category button. */
+   private static int sqCatH() {
+      return Math.max(10, GuiLook.catButtonHeight);
+   }
+
+   /** Size of the page icon buttons in the profile card (Page Button Size). */
+   private int sqBtnSize() {
+      return Math.max(8, Math.min(24, GuiLook.pageButtonSize));
+   }
+
+   /** Page buttons that fit side by side in the card; bigger buttons wrap onto more rows. */
+   private int sqBtnPerRow() {
+      return Math.max(1, (GuiStyle.SIDEBAR_W - 26) / this.sqBtnSize());
+   }
+
+   private int sqBtnRows() {
+      int pages = this.tabNames.length - 1;
+      return (pages + this.sqBtnPerRow() - 1) / this.sqBtnPerRow();
+   }
+
+   /**
+    * Height of the profile card at the bottom of the square sidebar: taller when the page buttons need more rows, and
+    * with a line for the Discord invite (always shown).
+    */
+   private int sqCardH() {
+      int base = Math.max(30, GuiLook.profileHeight);
+      return base + (this.sqBtnRows() - 1) * this.sqBtnSize() + SQ_DISCORD_H;
+   }
+
+   private static final int SQ_DISCORD_H = 12;
+
+   /** The Discord line in the square profile card: {x, y, w}, just above the page buttons. */
+   private int[] sqDiscord(int winX, int winY, int winH) {
+      int cardX = winX + 10, cardW = GuiStyle.SIDEBAR_W - 20;
+      int w = Math.min(this.textRenderer.getWidth(DISCORD_INVITE), cardW - 12);
+      return new int[]{cardX + (cardW - w) / 2, this.sqBtnY(winY, winH, 1) - SQ_DISCORD_H, w};
+   }
    private final float[] sqCatHover = new float[8];
-   private final float[] sqBtnHover = new float[8];
+   private final float[] sqBtnHover = new float[16];
 
+   /** Page button tab's left edge: rows centered in the 130px profile card. */
    private int sqBtnX(int winX, int tab) {
-      return winX + 10 + 6 + (tab - 1) * 17;
+      int i = tab - 1, perRow = this.sqBtnPerRow(), row = i / perRow, pages = this.tabNames.length - 1;
+      int inRow = Math.min(perRow, pages - row * perRow);
+      int cardW = GuiStyle.SIDEBAR_W - 20;
+      return winX + 10 + (cardW - inRow * this.sqBtnSize()) / 2 + i % perRow * this.sqBtnSize();
    }
 
-   private int sqBtnY(int winY, int winH) {
-      return winY + winH - 12 - 26;
+   /** Page button tab's top: the last row sits at the bottom of the card, earlier rows above it. */
+   private int sqBtnY(int winY, int winH, int tab) {
+      int row = (tab - 1) / this.sqBtnPerRow();
+      return winY + winH - 12 - 11 - this.sqBtnSize() - (this.sqBtnRows() - 1 - row) * this.sqBtnSize();
    }
 
    /** Square sidebar: category list on top, profile card with page icon buttons at the bottom. */
    private void renderSquareSidebar(DrawContext context, int mouseX, int mouseY, float anim, int winX, int winY, int winH) {
-      int primary = VoidCyanClient.getPrimaryColor();
+      int primary = GuiLook.accent();
       int a255 = (int)(anim * 255.0F);
       int sw = GuiStyle.SIDEBAR_W;
-      GuiStyle.roundedRect(context, winX, winY, sw, winH, GuiStyle.WINDOW_RADIUS, (int)(anim * 200.0F) << 24 | 0x07090D);
-      context.fill(winX + sw - 1, winY + 10, winX + sw, winY + winH - 10, (int)(anim * 40.0F) << 24 | 0x00FFFFFF);
+      int sbR = GuiLook.sidebarRadius >= 0 ? GuiLook.sidebarRadius : GuiStyle.WINDOW_RADIUS;
+      int sbFill = (int)(anim * (GuiAtmosphere.active() ? 95.0F : 200.0F) * GuiLook.sidebarOpacity / 100.0F) << 24 | GuiLook.or(GuiLook.sidebarColor, 0x07090D);
+      // Inset a little so the window's edge stays clickable as "Window" in the customizer
+      GuiParts.mark(GuiParts.SIDEBAR, winX + 4, winY + 4, sw - 4, winH - 8);
+      if (!GuiParts.bg(context, GuiParts.SIDEBAR, winX, winY, sw, winH, sbR, sbFill, 0, anim)) Round.rect(context, winX, winY, sw, winH, sbR, sbFill);
+      int divA = GuiLook.sidebarDivider >= 0 ? (int)(GuiLook.sidebarDivider * 2.55F) : 40;
+      if (divA > 0) context.fill(winX + sw - 1, winY + 10, winX + sw, winY + winH - 10, (int)(anim * divA) << 24 | 0x00FFFFFF);
 
-      GuiStyle.drawLogo(context, winX + 12, winY + 12, 24, primary, anim);
-      GuiStyle.text(context, this.textRenderer, "VoidCyan", winX + 44, winY + 15, a255 << 24 | 0x00FFFFFF);
-      GuiStyle.text(context, this.textRenderer, "v1.0.0", winX + 44, winY + 26, (int)(anim * 110.0F) << 24 | 0x00FFFFFF);
+      if (GuiLook.showBrand) {
+         int ls = Math.max(8, Math.min(48, GuiLook.logoSize));
+         int brandY = winY + 12 + (ls - 18) / 2;
+         int bw = sw - 28 - ls;
+         int bTop = Math.min(winY + 12, brandY) - 5, bBot = Math.max(winY + 12 + ls, brandY + 20) + 5;
+         GuiParts.mark(GuiParts.BRAND, winX + 6, bTop, sw - 12, bBot - bTop);
+         GuiParts.plate(context, GuiParts.BRAND, winX + 6, bTop, sw - 12, bBot - bTop, Math.max(0, GuiLook.brandRadius), anim);
+         GuiStyle.drawLogo(context, winX + 12, winY + 12, ls, primary, anim);
+         GuiParts.cur = GuiParts.BRAND;
+         GuiStyle.text(context, this.textRenderer, this.trimWithEllipsis(GuiLook.brandName, bw), winX + 20 + ls, brandY, a255 << 24 | 0x00FFFFFF);
+         GuiStyle.text(context, this.textRenderer, this.trimWithEllipsis(GuiLook.brandSub, bw), winX + 20 + ls, brandY + 11, (int)(anim * 110.0F) << 24 | 0x00FFFFFF);
+         GuiParts.cur = -1;
+      }
 
-      context.getMatrices().pushMatrix();
-      context.getMatrices().translate(winX + 14, winY + SQ_CAT_TOP - 16);
-      context.getMatrices().scale(0.75F, 0.75F);
-      GuiStyle.text(context, this.textRenderer, "CATEGORIES", 0, 0, (int)(anim * 100.0F) << 24 | 0x00FFFFFF);
-      context.getMatrices().popMatrix();
+      {
+         int top = winY + sqCatTop() - (GuiLook.catLabel ? 20 : 4);
+         int bottom = winY + sqCatTop() + (MODULE_CATEGORIES.length - 1) * this.sqCatStep(winH) + sqCatH() + 4;
+         GuiParts.mark(GuiParts.CATEGORIES, winX + 4, top, sw - 8, bottom - top);
+      }
+      GuiParts.cur = GuiParts.CATEGORIES;
+      if (GuiLook.catLabel) {
+         context.getMatrices().pushMatrix();
+         context.getMatrices().translate(winX + 14, winY + sqCatTop() - 16);
+         context.getMatrices().scale(0.75F, 0.75F);
+         GuiStyle.text(context, this.textRenderer, "CATEGORIES", 0, 0, (int)(anim * 100.0F) << 24 | 0x00FFFFFF);
+         context.getMatrices().popMatrix();
+      }
 
       for (int i = 0; i < MODULE_CATEGORIES.length; i++) {
-         int ry = winY + SQ_CAT_TOP + i * this.sqCatStep(winH);
-         boolean hov = GuiStyle.inRect(mouseX, mouseY, winX + 8, ry, sw - 16, 23);
-         this.sqCatHover[i] = hov ? Math.min(1.0F, this.sqCatHover[i] + 0.15F) : Math.max(0.0F, this.sqCatHover[i] - 0.15F);
+         int ry = winY + sqCatTop() + i * this.sqCatStep(winH);
+         int ch = sqCatH(), cr = Math.max(0, Math.min(GuiLook.catButtonRadius, ch / 2));
+         float co = Math.max(0, GuiLook.catButtonOpacity) / 100.0F;
+         boolean hov = GuiStyle.inRect(mouseX, mouseY, winX + 8, ry, sw - 16, ch);
+         this.sqCatHover[i] = hov ? Math.min(1.0F, this.sqCatHover[i] + 0.15F * this.frameScale) : Math.max(0.0F, this.sqCatHover[i] - 0.15F * this.frameScale);
          boolean active = this.currentTab == 0 && MODULE_CATEGORIES[i].equals(this.selectedModuleCategory);
+         float hv = this.sqCatHover[i] * Math.max(0, GuiLook.catHover) / 100.0F;
+         int x0 = winX + 8, bw = sw - 16, pa = primary & 0x00FFFFFF;
+         if (GuiParts.bgCustom(GuiParts.CATEGORIES)) {
+            // Restyled categories: every button gets the material (the selection style still draws on top)
+            int base = active ? GuiStyle.blend(0x161922, primary, 0.30F) & 0xFFFFFF : hv > 0.01F ? 0x1C2030 : 0x161922;
+            GuiParts.bg(context, GuiParts.CATEGORIES, x0, ry, bw, ch, cr, (int)(anim * 200.0F) << 24 | base, (int)(anim * (active ? 200.0F : 40.0F)) << 24 | (active ? pa : 0xFFFFFF), anim);
+         }
          if (active) {
-            GuiStyle.roundedRect(context, winX + 8, ry, sw - 16, 23, 4, (int)(anim * 60.0F) << 24 | (primary & 0x00FFFFFF));
-            GuiStyle.roundedOutline(context, winX + 8, ry, sw - 16, 23, 4, (int)(anim * 120.0F) << 24 | (primary & 0x00FFFFFF));
-         } else if (this.sqCatHover[i] > 0.01F) {
-            GuiStyle.roundedRect(context, winX + 8, ry, sw - 16, 23, 4, (int)(anim * 22.0F * this.sqCatHover[i]) << 24 | 0x00FFFFFF);
+            switch (GuiLook.catSelectStyle) {
+               case 1 -> Round.rect(context, x0, ry, bw, ch, cr, (int)Math.min(255.0F, anim * 70.0F * co) << 24 | pa);
+               case 2 -> Round.outline(context, x0, ry, bw, ch, cr, (int)Math.min(255.0F, anim * 170.0F * co) << 24 | pa);
+               case 3 -> {
+                  Round.rect(context, x0, ry, bw, ch, cr, (int)Math.min(255.0F, anim * 22.0F * co) << 24 | pa);
+                  Round.rect(context, x0, ry + 3, 3, Math.max(2, ch - 6), 1, a255 << 24 | pa);
+               }
+               case 4 -> {
+               }
+               case 5 -> Round.rect(context, x0 + 6, ry + ch - 2, bw - 12, 2, 1, a255 << 24 | pa);
+               case 6 -> {
+                  Round.shadow(context, x0, ry, bw, ch, cr, 7, (int)Math.min(255.0F, anim * 110.0F * co) << 24 | pa);
+                  Round.rect(context, x0, ry, bw, ch, cr, (int)Math.min(255.0F, anim * 80.0F * co) << 24 | pa);
+               }
+               default -> {
+                  Round.rect(context, x0, ry, bw, ch, cr, (int)Math.min(255.0F, anim * 60.0F * co) << 24 | pa);
+                  Round.outline(context, x0, ry, bw, ch, cr, (int)Math.min(255.0F, anim * 120.0F * co) << 24 | pa);
+               }
+            }
+         } else if (hv > 0.01F) {
+            Round.rect(context, x0, ry, bw, ch, cr, (int)Math.min(255.0F, anim * 22.0F * hv * co) << 24 | 0x00FFFFFF);
          }
 
-         int col = active ? a255 << 24 | (primary & 0x00FFFFFF) : (int)((0.55F + this.sqCatHover[i] * 0.4F) * anim * 255.0F) << 24 | 0x00E6EAF2;
-         GuiStyle.categoryIcon(context, i, winX + 17, ry + 4, 15, col);
-         GuiStyle.text(context, this.textRenderer, MODULE_CATEGORIES[i], winX + 36, ry + 8, col);
+         int col = active ? a255 << 24 | pa : (int)((0.55F + Math.min(1.0F, hv) * 0.4F) * anim * 255.0F) << 24 | 0x00E6EAF2;
+         int textX = winX + 17;
+         if (GuiLook.catIcons) {
+            int is = Math.max(6, Math.min(ch, GuiLook.catIconSize));
+            GuiStyle.categoryIcon(context, i, winX + 17, ry + (ch - is) / 2, is, col);
+            textX = winX + 21 + is;
+         }
+
+         GuiStyle.text(context, this.textRenderer, MODULE_CATEGORIES[i], textX, ry + (ch - 8) / 2, col);
       }
+
+      GuiParts.cur = -1;
 
       // Profile card.
       int cardX = winX + 10;
       int cardW = sw - 20;
-      int cardY = winY + winH - 12 - SQ_CARD_H;
-      GuiStyle.roundedBordered(context, cardX, cardY, cardW, SQ_CARD_H, 5, (int)(anim * 150.0F) << 24 | 0x10131A, (int)(anim * 50.0F) << 24 | 0x00FFFFFF);
+      int cardY = winY + winH - 12 - sqCardH();
+      int pcR = Math.max(0, Math.min(GuiLook.profileRadius, sqCardH() / 2));
+      int pcEdge = (int)Math.min(255.0F, anim * 50.0F * GuiLook.profileBorder / 100.0F) << 24 | 0x00FFFFFF;
+      int pcFill = (int)Math.min(255.0F, anim * 150.0F * GuiLook.profileOpacity / 100.0F) << 24 | GuiLook.or(GuiLook.profileColor, 0x10131A);
+      GuiParts.mark(GuiParts.PROFILE, cardX, cardY, cardW, sqCardH());
+      if (!GuiParts.bg(context, GuiParts.PROFILE, cardX, cardY, cardW, sqCardH(), pcR, pcFill, pcEdge, anim)) {
+         Round.rect(context, cardX, cardY, cardW, sqCardH(), pcR, pcEdge);
+         Round.rect(context, cardX + 1, cardY + 1, cardW - 2, sqCardH() - 2, Math.max(0, pcR - 1), pcFill);
+      }
+      GuiParts.cur = GuiParts.PROFILE;
       String hint = "MC " + this.mcVersion();
-      int btnY = this.sqBtnY(winY, winH);
       for (int t = 1; t < this.tabNames.length; t++) {
-         int bx = this.sqBtnX(winX, t);
-         boolean hov = GuiStyle.inRect(mouseX, mouseY, bx, btnY, 15, 15);
-         this.sqBtnHover[t] = hov ? Math.min(1.0F, this.sqBtnHover[t] + 0.15F) : Math.max(0.0F, this.sqBtnHover[t] - 0.15F);
+         int bx = this.sqBtnX(winX, t), btnY = this.sqBtnY(winY, winH, t);
+         int bs = this.sqBtnSize();
+         boolean hov = GuiStyle.inRect(mouseX, mouseY, bx, btnY, bs, bs);
+         this.sqBtnHover[t] = hov ? Math.min(1.0F, this.sqBtnHover[t] + 0.15F * this.frameScale) : Math.max(0.0F, this.sqBtnHover[t] - 0.15F * this.frameScale);
          boolean active = this.currentTab == t || this.targetTab == t;
          if (hov) hint = this.tabNames[t];
-         GuiStyle.roundedRect(context, bx, btnY, 15, 15, 4, (int)(anim * (active ? 70 : 20 + 30 * this.sqBtnHover[t])) << 24 | (active ? primary & 0x00FFFFFF : 0x00FFFFFF));
+         Round.rect(context, bx, btnY, bs - 1, bs - 1, Math.max(0, Math.min(GuiLook.pageButtonRadius, bs / 2)), (int)(anim * (active ? 70 : 20 + 30 * this.sqBtnHover[t])) << 24 | (active ? primary & 0x00FFFFFF : 0x00FFFFFF));
          int ic = active ? a255 << 24 | (primary & 0x00FFFFFF) : (int)(anim * 200.0F) << 24 | 0x00E6EAF2;
-         if (!GuiStyle.tabIcon(context, t, bx + 2, btnY + 2, 11, ic)) GuiStyle.sidebarIcon(context, t, bx + 2, btnY + 2, 11, ic);
+         int isz = Math.max(4, bs - 5);
+         if (!GuiStyle.tabIcon(context, t, bx + 2, btnY + 2, isz, ic)) GuiStyle.sidebarIcon(context, tabIconIndex(t), bx + 2, btnY + 2, isz, ic);
       }
 
-      if (this.client != null && this.client.player != null) {
-         net.minecraft.client.gui.PlayerSkinDrawer.draw(context, this.client.player.getSkin(), cardX + 8, cardY + 8, 28);
-         GuiStyle.text(context, this.textRenderer, this.trimWithEllipsis(this.client.player.getName().getString(), cardW - 50), cardX + 42, cardY + 12, (int)(anim * 240.0F) << 24 | 0x00FFFFFF);
-         GuiStyle.text(context, this.textRenderer, hint, cardX + 42, cardY + 24, (int)(anim * 130.0F) << 24 | (hint.startsWith("MC ") ? 0x00FFFFFF : primary & 0x00FFFFFF));
+      // Discord invite: always there, opens in the browser
+      int[] dc = this.sqDiscord(winX, winY, winH);
+      boolean dcHov = GuiStyle.inRect(mouseX, mouseY, dc[0], dc[1] - 1, dc[2], 11);
+      this.discordHover = dcHov ? Math.min(1.0F, this.discordHover + 0.1F * this.frameScale) : Math.max(0.0F, this.discordHover - 0.1F * this.frameScale);
+      int dcCol = (int)(anim * (190 + this.discordHover * 65.0F)) << 24 | (primary & 0x00FFFFFF);
+      GuiStyle.text(context, this.textRenderer, this.trimWithEllipsis(DISCORD_INVITE, dc[2]), dc[0], dc[1], dcCol);
+      if (dcHov) context.fill(dc[0], dc[1] + 9, dc[0] + dc[2], dc[1] + 10, dcCol);
+
+      if (this.client != null) {
+         int tx = cardX + 8;
+         if (GuiLook.playerHead) {
+            net.minecraft.client.gui.PlayerSkinDrawer.draw(context, EffectPreview.skin(), cardX + 8, cardY + 8, 28);
+            tx = cardX + 42;
+         }
+
+         if (GuiLook.playerName) GuiStyle.text(context, this.textRenderer, this.trimWithEllipsis(this.playerName(), cardX + cardW - 8 - tx), tx, cardY + 12, (int)(anim * 240.0F) << 24 | 0x00FFFFFF);
+         GuiStyle.text(context, this.textRenderer, hint, tx, cardY + (GuiLook.playerName ? 24 : 12), (int)(anim * 130.0F) << 24 | (hint.startsWith("MC ") ? 0x00FFFFFF : primary & 0x00FFFFFF));
       }
+      GuiParts.cur = -1;
    }
 
    private int getSidebarTabStartY() {
@@ -1654,7 +2549,7 @@ public class ClickGuiScreen extends Screen {
    }
 
    private void renderAnimatedSidebar(DrawContext context, int mouseX, int mouseY, float openProgress, int winX, int winY, int winW, int winH) {
-      int primary = VoidCyanClient.getPrimaryColor();
+      int primary = GuiLook.accent();
       float anim = this.contentAnimation * openProgress;
       if (anim <= 0.01F) return;
       if (GuiStyle.square()) {
@@ -1669,8 +2564,9 @@ public class ClickGuiScreen extends Screen {
       int sbH = winH;
 
       // Sidebar background: darker well + vertical divider tinted by theme.
-      GuiStyle.roundedRect(context, sbX, sbY, sidebarW, sbH, GuiStyle.WINDOW_RADIUS, (int)(anim * 235.0F) << 24 | GuiStyle.pal(0x0A0812));
-      context.fill(sbX + sidebarW - 1, sbY + 8, sbX + sidebarW, sbY + sbH - 8, (int)(anim * 70.0F) << 24 | (primary & 0x00FFFFFF));
+      Round.rect(context, sbX, sbY, sidebarW, sbH, GuiLook.sidebarRadius >= 0 ? GuiLook.sidebarRadius : GuiStyle.WINDOW_RADIUS, (int)(anim * 235.0F * GuiLook.sidebarOpacity / 100.0F) << 24 | GuiLook.or(GuiLook.sidebarColor, GuiStyle.pal(0x0A0812)));
+      int divA = GuiLook.sidebarDivider >= 0 ? (int)(GuiLook.sidebarDivider * 2.55F) : 70;
+      if (divA > 0) context.fill(sbX + sidebarW - 1, sbY + 8, sbX + sidebarW, sbY + sbH - 8, (int)(anim * divA) << 24 | (primary & 0x00FFFFFF));
 
       // ---- Brand row: mod icon + name + version chip.
       int logoSize = 24;
@@ -1702,9 +2598,9 @@ public class ClickGuiScreen extends Screen {
       for (int i = 0; i < this.tabNames.length; i++) {
          boolean isHovered = GuiStyle.inRect(mouseX, mouseY, tabX, tabY, tabW, tabH);
          if (isHovered) {
-            this.tabHoverProgress[i] = Math.min(1.0F, this.tabHoverProgress[i] + 0.1F);
+            this.tabHoverProgress[i] = Math.min(1.0F, this.tabHoverProgress[i] + 0.1F * this.frameScale);
          } else {
-            this.tabHoverProgress[i] = Math.max(0.0F, this.tabHoverProgress[i] - 0.1F);
+            this.tabHoverProgress[i] = Math.max(0.0F, this.tabHoverProgress[i] - 0.1F * this.frameScale);
          }
 
          boolean isActive = i == this.targetTab || i == this.currentTab;
@@ -1716,7 +2612,7 @@ public class ClickGuiScreen extends Screen {
 
             int txtA = (int)((0.5F + this.tabHoverProgress[i] * 0.45F) * anim * 255.0F);
             int iconY = tabY + (tabH - 12) / 2;
-            GuiStyle.sidebarIcon(context, i, tabX + 9, iconY, 12, txtA << 24 | 0x00FFFFFF);
+            GuiStyle.sidebarIcon(context, tabIconIndex(i), tabX + 9, iconY, 12, txtA << 24 | 0x00FFFFFF);
             GuiStyle.text(context, this.textRenderer, this.tabNames[i], tabX + 28, tabY + (tabH - 8) / 2, txtA << 24 | 0x00FFFFFF);
          } else {
             int bgCol = (int)(54.0F * anim) << 24 | (primary & 0x00FFFFFF);
@@ -1725,7 +2621,7 @@ public class ClickGuiScreen extends Screen {
             int indH = Math.min(tabH - 8, 16);
             GuiStyle.roundedRect(context, tabX - 6, tabY + (tabH - indH) / 2, 3, indH, 2, (int)(a255) << 24 | (primary & 0x00FFFFFF));
             int iconY = tabY + (tabH - 12) / 2;
-            GuiStyle.sidebarIcon(context, i, tabX + 9, iconY, 12, (int)(a255) << 24 | (primary & 0x00FFFFFF));
+            GuiStyle.sidebarIcon(context, tabIconIndex(i), tabX + 9, iconY, 12, (int)(a255) << 24 | (primary & 0x00FFFFFF));
             GuiStyle.text(context, this.textRenderer, this.tabNames[i], tabX + 28, tabY + (tabH - 8) / 2, (int)(a255) << 24 | (primary & 0x00FFFFFF));
          }
 
@@ -1738,16 +2634,16 @@ public class ClickGuiScreen extends Screen {
       int cardX = sbX + 10;
       int cardW = sidebarW - 20;
       boolean profHover = GuiStyle.inRect(mouseX, mouseY, cardX, cardY, cardW, cardH);
-      this.profileHover = profHover ? Math.min(1.0F, this.profileHover + 0.1F) : Math.max(0.0F, this.profileHover - 0.1F);
+      this.profileHover = profHover ? Math.min(1.0F, this.profileHover + 0.1F * this.frameScale) : Math.max(0.0F, this.profileHover - 0.1F * this.frameScale);
       int pCardBg = (int)(anim * (140 + this.profileHover * 40.0F)) << 24 | GuiStyle.pal(0x171122);
       int pCardBorder = (int)(anim * (60 + this.profileHover * 80.0F)) << 24 | (primary & 0x00FFFFFF);
       GuiStyle.roundedBordered(context, cardX, cardY, cardW, cardH, 6, pCardBg, pCardBorder);
 
       // Use the same vanilla entity renderer as the inventory screen instead of a flat skin crop.
-      if (GuiStyle.square() && this.client != null && this.client.player != null) {
+      if (GuiStyle.square() && this.client != null) {
          context.fill(cardX + 8, cardY + 8, cardX + 48, cardY + 48, (int)(anim * 255.0F) << 24 | (primary & 0x00FFFFFF));
-         net.minecraft.client.gui.PlayerSkinDrawer.draw(context, this.client.player.getSkin(), cardX + 10, cardY + 10, 36);
-         GuiStyle.text(context, this.textRenderer, this.trimWithEllipsis(this.client.player.getName().getString(), cardW - 62), cardX + 54, cardY + 12, (int)(anim * 240.0F) << 24 | 0x00FFFFFF);
+         net.minecraft.client.gui.PlayerSkinDrawer.draw(context, EffectPreview.skin(), cardX + 10, cardY + 10, 36);
+         GuiStyle.text(context, this.textRenderer, this.trimWithEllipsis(this.playerName(), cardW - 62), cardX + 54, cardY + 12, (int)(anim * 240.0F) << 24 | 0x00FFFFFF);
          GuiStyle.text(context, this.textRenderer, "MC " + this.mcVersion(), cardX + 54, cardY + 24, (int)(anim * 110.0F) << 24 | 0x00FFFFFF);
       } else if (this.client != null && this.client.player != null) {
          int entityX = cardX + 5;
@@ -1761,6 +2657,9 @@ public class ClickGuiScreen extends Screen {
             Math.max(1, Math.round(22 * k)), 0.0625F,
             (entityX + 19.0F) * k, (entityY + 34.0F) * k, this.client.player
          );
+      } else if (this.client != null) {
+         // No world (opened from the title screen): the account's skin on the same kind of model
+         EffectPreview.model(context, cardX + 24.0F, cardY + 58.0F, 40.0F, 0.0F);
       }
 
       // Keep the profile card visual-only: static 3D model on the left, info stacked on the right.
@@ -1772,7 +2671,7 @@ public class ClickGuiScreen extends Screen {
       int dcY = cardY + (GuiStyle.square() ? 54 : 42);
       if (GuiStyle.square()) textX = cardX + 10;
       boolean dcHover = profHover && mouseX >= textX - 2 && mouseY >= dcY - 2 && mouseY <= dcY + 12;
-      this.discordHover = dcHover ? Math.min(1.0F, this.discordHover + 0.1F) : Math.max(0.0F, this.discordHover - 0.1F);
+      this.discordHover = dcHover ? Math.min(1.0F, this.discordHover + 0.1F * this.frameScale) : Math.max(0.0F, this.discordHover - 0.1F * this.frameScale);
       int dcCol = (int)(anim * (200 + this.discordHover * 55.0F)) << 24 | (primary & 0x00FFFFFF);
       String discordText = this.trimWithEllipsis(DISCORD_INVITE, Math.max(1, cardX + cardW - textX - 4));
       GuiStyle.text(context, this.textRenderer, discordText, textX, dcY, dcCol);
@@ -1780,6 +2679,11 @@ public class ClickGuiScreen extends Screen {
       if (underlineW > 0) {
          context.fill(textX, dcY + 10, textX + underlineW, dcY + 11, (int)(anim * (110 + this.discordHover * 90.0F)) << 24 | (primary & 0x00FFFFFF));
       }
+   }
+
+   /** Your name: the player's in a world, the signed-in account's on the menus. */
+   private String playerName() {
+      return this.client.player != null ? this.client.player.getName().getString() : this.client.getSession().getUsername();
    }
 
    private String trimWithEllipsis(String value, int maxWidth) {
@@ -1806,7 +2710,7 @@ public class ClickGuiScreen extends Screen {
    }
 
    private void renderAnimatedContent(DrawContext context, int mouseX, int mouseY, float openProgress, int winX, int winY, int winW, int winH) {
-      int primary = VoidCyanClient.getPrimaryColor();
+      int primary = GuiLook.accent();
       float anim = this.contentAnimation * openProgress;
       int contentX = winX + this.sbw();
       int contentY = winY;
@@ -1814,7 +2718,9 @@ public class ClickGuiScreen extends Screen {
       if (contentW <= 0) return;
 
       // Content well background.
-      GuiStyle.roundedRect(context, contentX, contentY, contentW, winH, 10, (int)(anim * 140.0F) << 24 | GuiStyle.pal(0x100C18));
+      int cwFill = (int)Math.min(255.0F, anim * 140.0F * GuiLook.contentOpacity / 100.0F) << 24 | GuiLook.or(GuiLook.contentColor, GuiStyle.pal(0x100C18));
+      GuiParts.mark(GuiParts.CONTENT, contentX, contentY + 4, contentW - 4, winH - 8);
+      if (!GuiParts.bg(context, GuiParts.CONTENT, contentX, contentY, contentW, winH, Math.max(0, GuiLook.contentRadius), cwFill, 0, anim)) Round.rect(context, contentX, contentY, contentW, winH, Math.max(0, GuiLook.contentRadius), cwFill);
       int sbX = contentX + 10;
       int sbY = contentY + 10;
       int sbW = contentW - 20;
@@ -1826,6 +2732,31 @@ public class ClickGuiScreen extends Screen {
       int innerY = sbY + 10;
       int innerW = sbW - 28;
       int innerBottom = sbY + sbH - 10;
+      // 3D: switching tabs, the old page sinks back and fades, the new one comes forward
+      boolean depthPushed = false;
+      if (threeD()) {
+         float depth;
+         if (this.currentTab != this.targetTab) {
+            depth = this.easeOutCubic(Math.min(1.0F, this.tabTransition));
+         } else {
+            depth = 1.0F - this.easeOutCubic(Math.min(1.0F, (System.currentTimeMillis() - this.tabSwitchedAt) / 240.0F));
+         }
+         if (depth > 0.001F) {
+            float s = 1.0F - 0.06F * depth;
+            float pcx = sbX + sbW / 2.0F, pcy = sbY + sbH / 2.0F;
+            context.getMatrices().pushMatrix();
+            context.getMatrices().translate(pcx, pcy + depth * 6.0F);
+            context.getMatrices().scale(s, s);
+            context.getMatrices().translate(-pcx, -pcy);
+            contentAlpha *= 1.0F - depth * 0.85F;
+            depthPushed = true;
+         }
+      }
+      this.renderTabContent(context, mouseX, mouseY, innerX, innerY, innerW, contentAlpha, innerBottom);
+      if (depthPushed) context.getMatrices().popMatrix();
+   }
+
+   private void renderTabContent(DrawContext context, int mouseX, int mouseY, int innerX, int innerY, int innerW, float contentAlpha, int innerBottom) {
       switch (this.currentTab) {
          case 0:
             this.renderAnimatedModulesTab(context, mouseX, mouseY, innerX, innerY, innerW, contentAlpha, innerBottom);
@@ -1840,7 +2771,8 @@ public class ClickGuiScreen extends Screen {
             this.renderAnimatedGlobalSettingsTab(context, mouseX, mouseY, innerX, innerY, innerW, contentAlpha);
             break;
          case 4:
-            this.renderAnimatedFriendsTab(context, mouseX, mouseY, innerX, innerY, innerW, contentAlpha);
+            this.drawGlowText(context, "Friends", innerX, innerY, this.primaryColor, contentAlpha);
+            this.friendsPanel().render(context, innerX, innerY + 22, innerW - 20, this.windowY + this.windowH - 14, mouseX, mouseY, contentAlpha);
             break;
          case 5:
             this.renderAnimatedConfigTab(context, mouseX, mouseY, innerX, innerY, innerW, contentAlpha);
@@ -1850,6 +2782,10 @@ public class ClickGuiScreen extends Screen {
             break;
          case 7:
             this.renderAnimatedExtrasTab(context, mouseX, mouseY, innerX, innerY, innerW, contentAlpha);
+            break;
+         case 8:
+            this.drawGlowText(context, "Cosmetics", innerX, innerY, this.primaryColor, contentAlpha);
+            this.cosmeticsPanel().render(context, innerX, innerY + 22, innerW - 20, this.windowY + this.windowH - 14, mouseX, mouseY, contentAlpha);
             break;
       }
    }
@@ -1861,7 +2797,10 @@ public class ClickGuiScreen extends Screen {
 
       for (ClickGuiScreen.ModuleInfo m : this.modules) {
          if (this.filterEnabled && !m.enabled) continue;
-         if (!"All".equals(this.selectedModuleCategory) && !ClickGuiScreen.getCategoryForModule(m.name).equals(this.selectedModuleCategory)) continue;
+         if ("Active".equals(this.selectedModuleCategory)) {
+            // Active: only modules that are turned on, from every category
+            if (!m.enabled) continue;
+         } else if (!"All".equals(this.selectedModuleCategory) && !ClickGuiScreen.getCategoryForModule(m.name).equals(this.selectedModuleCategory)) continue;
          boolean searchMatch = com.voidcyan.client.ModuleDescriptions.matches(m.name, q)
             || m.description.toLowerCase().contains(q);
          if (!searchMatch) continue;
@@ -1922,16 +2861,21 @@ public class ClickGuiScreen extends Screen {
    }
 
    public static String getCategoryForModule(String name) {
+      String more = com.voidcyan.client.more.MoreModules.categoryOf(name);
+      if (more != null) return more;
       switch (name) {
          case "Target HUD":
          case "Custom Hitbox":
          case "Totem Trace":
          case "Health Indicators":
-         case "Damage Hearts":
+         case "Hit Marker":
          case "Low Health Alarm":
          case "Pot Warning":
          case "Drop Prevention":
          case "Hit Color":
+         case "Hurt Time":
+         case "Hand Shader":
+         case "Player Shader":
          case "Totem Pop Color":
          case "Damage Color":
          case "Totem Counter":
@@ -1939,7 +2883,11 @@ public class ClickGuiScreen extends Screen {
          case "Reach Display":
          case "Totem Pop Notifier":
          case "Logout Spots":
+         case "Kill Effects":
          case "Effects":
+         case "Shield Timer":
+         case "Kill Feed":
+         case "Kill Streak":
             return "Combat";
          case "Inventory":
          case "Item Physics":
@@ -1949,6 +2897,10 @@ public class ClickGuiScreen extends Screen {
          case "Potion Status":
          case "Item Animations":
          case "View Model":
+         case "Hotbar Keys":
+         case "Heal Counter":
+         case "Supplies HUD":
+         case "Did I Get Robbed":
          case "Transparent Shield":
             return "Items";
          case "Block Info HUD":
@@ -1957,8 +2909,15 @@ public class ClickGuiScreen extends Screen {
          case "Time Changer":
          case "TNT Timer":
          case "Biome Display":
+         case "Donut Regions":
+         case "World Environment":
+         case "Flower Field":
+         case "Custom Sky":
+         case "Meteor Shower":
+         case "Drugs":
          case "Water Fog":
          case "Block Overlay":
+         case "Light Level Overlay":
             return "World";
          case "Pixel Look":
             return "Player";
@@ -1988,6 +2947,10 @@ public class ClickGuiScreen extends Screen {
          case "Big Head":
          case "China Hat":
          case "Player Effect":
+         case "Force Aura":
+         case "Emotes":
+         case "Chess":
+         case "Session Recap":
             return "Player";
          default:
             return "HUD";
@@ -1996,28 +2959,41 @@ public class ClickGuiScreen extends Screen {
 
    private void renderAnimatedModulesTab(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha, int contentBottomIn) {
       if (alpha <= 0.0F) return;
-      int primary = VoidCyanClient.getPrimaryColor();
+      int primary = GuiLook.accent();
       int a255 = (int)(alpha * 255.0F);
       int contentBottom = contentBottomIn;
       this.moduleListBottom = contentBottom;
 
       // ---- Header: tab icon + title, then A-Z / Enabled chips + search pill on the right.
       int headerY = y - 2;
-      String pageTitle = this.tabNames[this.currentTab];
+      String pageTitle = this.currentTab == 0 && !GuiLook.pageTitle.isBlank() ? GuiLook.pageTitle : this.tabNames[this.currentTab];
+      {
+         // Where the title ends up (its scale and the customizer's size), so it can be picked and get a plate
+         float tsc = GuiStyle.cool() || GuiStyle.square() ? GuiLook.titleScale / 100.0F : 1.0F;
+         float tk = GuiParts.textCustom(GuiParts.TITLE) ? Math.max(50, Math.min(250, GuiParts.textSize[GuiParts.TITLE])) / 100.0F : 1.0F;
+         int tBase = GuiStyle.cool() || GuiStyle.square() ? headerY - 3 : headerY;
+         int ttw = GuiParts.font[GuiParts.TITLE] >= 0 ? this.textRenderer.getWidth(ClientFonts.sample(GuiParts.font[GuiParts.TITLE], pageTitle)) : this.textRenderer.getWidth(pageTitle);
+         int tTop = tBase + Math.round(tsc * (4 - 4 * tk)) - 3, tH = Math.round(tsc * 9 * tk) + 6, tW = Math.round(ttw * tk * tsc) + 10;
+         GuiParts.mark(GuiParts.TITLE, x - 5, tTop, tW, tH);
+         GuiParts.plate(context, GuiParts.TITLE, x - 5, tTop, tW, tH, 5, alpha);
+      }
+      GuiParts.cur = GuiParts.TITLE;
       if (GuiStyle.cool() || GuiStyle.square()) {
          context.getMatrices().pushMatrix();
          context.getMatrices().translate(x, headerY - 3);
-         context.getMatrices().scale(1.6F, 1.6F);
+         context.getMatrices().scale(GuiLook.titleScale / 100.0F, GuiLook.titleScale / 100.0F);
          GuiStyle.text(context, this.textRenderer, pageTitle, 0, 0, (int)(a255) << 24 | 0x00FFFFFF);
          context.getMatrices().popMatrix();
       } else {
          GuiStyle.text(context, this.textRenderer, pageTitle, x, headerY, (int)(a255) << 24 | (primary & 0x00FFFFFF));
       }
+      GuiParts.cur = -1;
 
-      int searchPillW = Math.min(240, width / 3);
-      int searchPillH = 20;
+      int searchPillW = GuiLook.showSearch ? GuiLook.searchW(width) : 0;
+      int searchPillH = Math.max(10, GuiLook.searchHeight);
       int searchPillX = x + width - searchPillW;
       int searchPillY = headerY - 3;
+      int chipH = Math.max(10, GuiLook.chipHeight), chipY = searchPillY + (searchPillH - chipH) / 2;
       int searchIconX = searchPillX + 8;
       int searchInputX = searchIconX + 14;
       int clearX = searchPillX + searchPillW - 14;
@@ -2026,32 +3002,49 @@ public class ClickGuiScreen extends Screen {
       int azX = searchPillX - azW - 8;
       int enX = azX - enW - 6;
 
-      boolean azHov = GuiStyle.inRect(mouseX, mouseY, azX, searchPillY, azW, searchPillH);
-      this.azChipHover = azHov ? Math.min(1.0F, this.azChipHover + 0.15F) : Math.max(0.0F, this.azChipHover - 0.15F);
-      boolean enHov = GuiStyle.inRect(mouseX, mouseY, enX, searchPillY, enW, searchPillH);
-      this.enabledChipHover = enHov ? Math.min(1.0F, this.enabledChipHover + 0.15F) : Math.max(0.0F, this.enabledChipHover - 0.15F);
-      GuiStyle.chip(context, this.textRenderer, "A-Z", azX, searchPillY, this.sortAZ, this.azChipHover, primary, alpha);
-      GuiStyle.chip(context, this.textRenderer, "Enabled", enX, searchPillY, this.filterEnabled, this.enabledChipHover, primary, alpha);
+      boolean azHov = GuiStyle.inRect(mouseX, mouseY, azX, chipY, azW, chipH);
+      this.azChipHover = azHov ? Math.min(1.0F, this.azChipHover + 0.15F * this.frameScale) : Math.max(0.0F, this.azChipHover - 0.15F * this.frameScale);
+      boolean enHov = GuiStyle.inRect(mouseX, mouseY, enX, chipY, enW, chipH);
+      this.enabledChipHover = enHov ? Math.min(1.0F, this.enabledChipHover + 0.15F * this.frameScale) : Math.max(0.0F, this.enabledChipHover - 0.15F * this.frameScale);
+      if (GuiLook.showSortButtons) {
+         GuiParts.mark(GuiParts.SORT, enX - 2, chipY - 2, azX + azW - enX + 4, chipH + 4);
+         GuiParts.cur = GuiParts.SORT;
+         GuiStyle.chip(context, this.textRenderer, "A-Z", azX, chipY, this.sortAZ, this.azChipHover, primary, alpha);
+         GuiStyle.chip(context, this.textRenderer, "Enabled", enX, chipY, this.filterEnabled, this.enabledChipHover, primary, alpha);
+         GuiParts.cur = -1;
+      }
 
-      int spBorder = this.isModuleSearchFocused ? (int)(a255) << 24 | (primary & 0x00FFFFFF) : (int)(alpha * (90 + (GuiStyle.inRect(mouseX, mouseY, searchPillX, searchPillY, searchPillW, searchPillH) ? 70 : 0))) << 24 | 0x00FFFFFF;
-      int spBg = (int)(alpha * 170.0F) << 24 | 0x14101C;
-      GuiStyle.roundedBordered(context, searchPillX, searchPillY, searchPillW, searchPillH, 5, spBg, spBorder);
-      GuiStyle.glyph(context, searchIconX, searchPillY + 6, 2, GuiStyle.GLYPH_SEARCH, (int)(alpha * 150.0F) << 24 | 0x00FFFFFF);
-      if (this.moduleSearchInput.isEmpty() && !this.isModuleSearchFocused) {
-         GuiStyle.text(context, this.textRenderer, "Search", searchInputX, searchPillY + 6, (int)(alpha * 120.0F) << 24 | 0x00FFFFFF);
-      } else {
-         String displayTxt = this.moduleSearchInput;
-         if (this.isModuleSearchFocused && System.currentTimeMillis() / 500L % 2L == 0L) {
-            displayTxt = displayTxt + "_";
+      if (GuiLook.showSearch) {
+         int spBorder = this.isModuleSearchFocused ? (int)(a255) << 24 | (primary & 0x00FFFFFF) : (int)(alpha * (90 + (GuiStyle.inRect(mouseX, mouseY, searchPillX, searchPillY, searchPillW, searchPillH) ? 70 : 0))) << 24 | 0x00FFFFFF;
+         int spBg = (int)Math.min(255.0F, alpha * 170.0F * GuiLook.searchOpacity / 100.0F) << 24 | GuiLook.or(GuiLook.searchColor, 0x14101C);
+         spBorder = (int)Math.min(255.0F, ((spBorder >>> 24) & 0xFF) * GuiLook.searchBorder / 100.0F) << 24 | (spBorder & 0x00FFFFFF);
+         int spR = Math.max(0, Math.min(GuiLook.searchRadius, searchPillH / 2));
+         GuiParts.mark(GuiParts.SEARCH, searchPillX, searchPillY, searchPillW, searchPillH);
+         if (!GuiParts.bg(context, GuiParts.SEARCH, searchPillX, searchPillY, searchPillW, searchPillH, spR, spBg, spBorder, alpha)) {
+            Round.rect(context, searchPillX, searchPillY, searchPillW, searchPillH, spR, spBorder);
+            Round.rect(context, searchPillX + 1, searchPillY + 1, searchPillW - 2, searchPillH - 2, Math.max(0, spR - 1), spBg);
+         }
+         GuiParts.cur = GuiParts.SEARCH;
+         int stY = searchPillY + (searchPillH - 8) / 2;
+         GuiStyle.glyph(context, searchIconX, stY, 2, GuiStyle.GLYPH_SEARCH, (int)(alpha * 150.0F) << 24 | 0x00FFFFFF);
+         if (this.moduleSearchInput.isEmpty() && !this.isModuleSearchFocused) {
+            GuiStyle.text(context, this.textRenderer, "Search", searchInputX, stY, (int)(alpha * 120.0F) << 24 | 0x00FFFFFF);
+         } else {
+            String displayTxt = this.moduleSearchInput;
+            if (this.isModuleSearchFocused && System.currentTimeMillis() / 500L % 2L == 0L) {
+               displayTxt = displayTxt + "_";
+            }
+
+            GuiStyle.text(context, this.textRenderer, displayTxt, searchInputX, stY, (int)(a255) << 24 | 0x00FFFFFF);
          }
 
-         GuiStyle.text(context, this.textRenderer, displayTxt, searchInputX, searchPillY + 6, (int)(a255) << 24 | 0x00FFFFFF);
+         if (!this.moduleSearchInput.isEmpty()) {
+            boolean clrHov = mouseX >= clearX && mouseX <= clearX + 10 && mouseY >= stY - 1 && mouseY <= stY + 9;
+            GuiStyle.text(context, this.textRenderer, "✕", clearX, stY, (int)(alpha * (clrHov ? 255.0F : 150.0F)) << 24 | 0x00FFFFFF);
+         }
       }
 
-      if (!this.moduleSearchInput.isEmpty()) {
-         boolean clrHov = mouseX >= clearX && mouseX <= clearX + 10 && mouseY >= searchPillY + 5 && mouseY <= searchPillY + 15;
-         GuiStyle.text(context, this.textRenderer, "✕", clearX, searchPillY + 6, (int)(alpha * (clrHov ? 255.0F : 150.0F)) << 24 | 0x00FFFFFF);
-      }
+      GuiParts.cur = -1;
 
       // ---- Category chips row + count.
       int chipsY = searchPillY + searchPillH + 8;
@@ -2064,19 +3057,22 @@ public class ClickGuiScreen extends Screen {
       for (int ci = 0; ci < MODULE_CATEGORIES.length && !GuiStyle.square(); ci++) {
          String cat = MODULE_CATEGORIES[ci];
          int cw = GuiStyle.chipWidth(this.textRenderer, cat);
-         boolean hov = GuiStyle.inRect(mouseX, mouseY, chipCursor, chipsRowY, cw, 16);
-         this.catChipHover[ci] = hov ? Math.min(1.0F, this.catChipHover[ci] + 0.15F) : Math.max(0.0F, this.catChipHover[ci] - 0.15F);
+         boolean hov = GuiStyle.inRect(mouseX, mouseY, chipCursor, chipsRowY, cw, Math.max(10, GuiLook.chipHeight));
+         this.catChipHover[ci] = hov ? Math.min(1.0F, this.catChipHover[ci] + 0.15F * this.frameScale) : Math.max(0.0F, this.catChipHover[ci] - 0.15F * this.frameScale);
          GuiStyle.chip(context, this.textRenderer, cat, chipCursor, chipsRowY, cat.equals(this.selectedModuleCategory), this.catChipHover[ci], primary, alpha);
          chipCursor += cw + 6;
       }
 
       // ---- Module cards: single column, rounded, scroll-clipped.
-      int listStartY = chipsRowY + 22;
-      int cardGap = GuiStyle.square() ? 6 : 8;
-      int cardH = GuiStyle.square() ? Math.max(34, (Math.max(60, contentBottom - listStartY) - 6 * cardGap) / 7) : 44;
+      int listStartY = chipsRowY + Math.max(10, GuiLook.chipHeight) + 4;
+      int cardGap = Math.max(0, GuiLook.cardGap);
+      int autoH = GuiStyle.square() ? Math.max(34, (Math.max(60, contentBottom - listStartY) - 6 * cardGap) / 7) : 44;
+      int cardH = GuiLook.cardHeight > 0 ? GuiLook.cardHeight : autoH;
       this.moduleCardH = cardH;
       List<ClickGuiScreen.ModuleInfo> visible = this.getVisibleModules();
-      int cols = GuiStyle.cool() ? 2 : 1;
+      // Set lookups instead of List.contains inside loops (was ~150x150 checks every frame)
+      java.util.Set<ClickGuiScreen.ModuleInfo> visibleSet = new java.util.HashSet<>(visible);
+      int cols = GuiLook.columns > 0 ? GuiLook.columns : GuiStyle.cool() ? 2 : 1;
       int cardW = (width - (GuiStyle.square() ? 6 : 0) - (cols - 1) * cardGap) / cols;
       this.moduleCardW = cardW;
 
@@ -2092,9 +3088,12 @@ public class ClickGuiScreen extends Screen {
       }
 
       int idx = 0;
+      // Time-based (same speed at any FPS): cards glide to their new slot, matches fade in, the rest fade out
+      float posK = 1.0F - (float)Math.pow(0.8, this.frameScale);
+      float fadeStep = 0.085F * this.frameScale;
 
       for (ClickGuiScreen.ModuleInfo m : visible) {
-         m.searchAnimationProgress = Math.min(1.0F, m.searchAnimationProgress + 0.15F);
+         m.searchAnimationProgress = Math.min(1.0F, m.searchAnimationProgress + fadeStep);
          float targetX = x + idx % cols * (cardW + cardGap);
          float targetY = listStartY - this.scrollOffset + idx / cols * (cardH + cardGap) + (ownerIdx >= 0 && idx / cols > ownerRow ? extra : 0);
          if (m.currentY == -1.0F) {
@@ -2102,21 +3101,23 @@ public class ClickGuiScreen extends Screen {
             m.currentY = targetY;
          }
 
-         m.currentX = m.currentX + (targetX - m.currentX) * 0.3F;
-         m.currentY = m.currentY + (targetY - m.currentY) * 0.3F;
+         m.currentX = m.currentX + (targetX - m.currentX) * posK;
+         m.currentY = m.currentY + (targetY - m.currentY) * posK;
          idx++;
       }
 
       // Decay animations of modules not currently visible.
       for (ClickGuiScreen.ModuleInfo m : this.modules) {
-         if (!visible.contains(m)) {
-            m.searchAnimationProgress = Math.max(0.0F, m.searchAnimationProgress - 0.15F);
+         if (!visibleSet.contains(m)) {
+            m.searchAnimationProgress = Math.max(0.0F, m.searchAnimationProgress - fadeStep);
          }
       }
 
       if (visible.isEmpty()) {
          String msg = "No modules match.";
-         GuiStyle.text(context, this.textRenderer, msg, x + width / 2 - this.textRenderer.getWidth(msg) / 2, listStartY + 30, (int)(alpha * 120.0F) << 24 | 0x00FFFFFF);
+         GuiParts.cur = GuiParts.CONTENT;
+         GuiStyle.textCentered(context, this.textRenderer, msg, x + width / 2, listStartY + 30, (int)(alpha * 120.0F) << 24 | 0x00FFFFFF);
+         GuiParts.cur = -1;
       }
 
       int totalListH = (visible.size() + cols - 1) / cols * (cardH + cardGap) + extra;
@@ -2132,7 +3133,7 @@ public class ClickGuiScreen extends Screen {
 
       List<ClickGuiScreen.ModuleInfo> drawList = new ArrayList<>(visible);
       for (ClickGuiScreen.ModuleInfo fm : this.modules) {
-         if (!visible.contains(fm) && fm.searchAnimationProgress > 0.01F && fm.currentY != -1.0F) drawList.add(fm);
+         if (!visibleSet.contains(fm) && fm.searchAnimationProgress > 0.01F && fm.currentY != -1.0F) drawList.add(fm);
       }
 
       context.enableScissor(x - 2, listStartY, x + width + 4, contentBottom);
@@ -2143,47 +3144,56 @@ public class ClickGuiScreen extends Screen {
          int cY = (int)module.currentY;
          if (cY + cardH <= listStartY || cY >= contentBottom) continue;
          boolean isHovered = mouseX >= cX && mouseX <= cX + cardW && mouseY >= Math.max(listStartY, cY) && mouseY <= Math.min(contentBottom, cY + cardH);
-         module.hoverProgress = isHovered ? Math.min(1.0F, module.hoverProgress + 0.15F) : Math.max(0.0F, module.hoverProgress - 0.15F);
+         module.hoverProgress = isHovered ? Math.min(1.0F, module.hoverProgress + 0.15F * this.frameScale) : Math.max(0.0F, module.hoverProgress - 0.15F * this.frameScale);
          int alphaInt = (int)(modAlpha * 255.0F);
-         int lift = (int)(module.hoverProgress * 2.0F);
+         int lift = (int)(module.hoverProgress * (threeD() ? GuiLook.hoverLift * 2 : GuiLook.hoverLift));
          int drawY = cY - lift;
-
-         int borderCol;
-         int bgCol;
-         if (module.enabled) {
-            borderCol = (int)(modAlpha * ((GuiStyle.cool() ? 80 : 190) + module.hoverProgress * 65.0F)) << 24 | (primary & 0x00FFFFFF);
-            bgCol = (int)(alphaInt * 0.9F) << 24 | GuiStyle.blend(GuiStyle.pal(0x151020), primary, 0.10F);
-         } else if (isHovered) {
-            borderCol = (int)(modAlpha * 130.0F) << 24 | 0x00FFFFFF;
-            bgCol = (int)(alphaInt * 0.9F) << 24 | GuiStyle.pal(0x1D1826);
-         } else {
-            borderCol = (int)(modAlpha * 42.0F) << 24 | 0x00FFFFFF;
-            bgCol = (int)(alphaInt * 0.9F) << 24 | GuiStyle.pal(0x161220);
+         // Cards that appear or disappear (search, category, filters) also grow from / shrink to 92%
+         float pop = module.searchAnimationProgress;
+         float sc = (0.92F + 0.08F * Math.min(1.0F, pop)) * (GuiLook.hoverStyle == GuiLook.HOVER_SCALE ? 1.0F + 0.035F * module.hoverProgress : 1.0F);
+         boolean scaled = Math.abs(sc - 1.0F) > 0.001F;
+         if (scaled) {
+            float ccx = cX + cardW / 2.0F, ccy = drawY + cardH / 2.0F;
+            context.getMatrices().pushMatrix();
+            context.getMatrices().translate(ccx, ccy);
+            context.getMatrices().scale(sc, sc);
+            context.getMatrices().translate(-ccx, -ccy);
+         }
+         // 3D: the hovered card lifts higher and leaves a shadow behind
+         if (threeD() && module.hoverProgress > 0.01F) {
+            GuiStyle.roundedRect(context, cX + 1, cY + 2, cardW, cardH, 6, (int)(modAlpha * 80.0F * module.hoverProgress) << 24);
          }
 
-         if (GuiStyle.square()) {
-            GuiStyle.roundedBordered2(context, cX, drawY, cardW, cardH, 4, (int)(alphaInt * 0.85F) << 24 | (module.enabled ? GuiStyle.blend(0x12151C, primary, 0.10F) : isHovered ? 0x1A1E28 : 0x12151C), (module.enabled ? (int)(modAlpha * 150.0F) << 24 | (primary & 0x00FFFFFF) : (int)(modAlpha * (isHovered ? 90.0F : 34.0F)) << 24 | 0x00FFFFFF));
-         } else {
-            GuiStyle.roundedBordered2(context, cX, drawY, cardW, cardH, 12, bgCol, borderCol);
-         }
-
-         if (GuiStyle.cool() && module.enabled) {
-            GuiStyle.roundedRect(context, cX + 5, drawY + 12, 3, cardH - 24, 1, alphaInt << 24 | (primary & 0x00FFFFFF));
-         }
+         int markTop = Math.max(listStartY, drawY), markBottom = Math.min(contentBottom, drawY + cardH);
+         GuiParts.mark(GuiParts.CARDS, cX, markTop, cardW, markBottom - markTop);
+         drawCardChrome(context, cX, drawY, cardW, cardH, module.enabled, isHovered, module.hoverProgress, modAlpha, primary, mouseX, mouseY);
 
          // Name + description (ellipsized so nothing sticks out of the card).
-         int nameX = cX + 16;
-         int nameCol = module.enabled ? (int)(modAlpha * 255.0F) << 24 | (primary & 0x00FFFFFF) : (int)(modAlpha * 235.0F) << 24 | 0x00FFFFFF;
-         int maxNameW = Math.max(1, cardW - (GuiStyle.square() ? 150 : !GuiStyle.cool() ? 170 : isHovered && module.resetHudPosition != null ? 130 : 84));
+         int nameX = cX + Math.max(4, GuiLook.namePadding);
+         boolean nameOn = module.enabled && GuiLook.accentNames;
+         int nameCol = nameOn ? (int)(modAlpha * 255.0F) << 24 | GuiLook.nameOnRgb(primary, 0, 1) : (int)(modAlpha * 235.0F) << 24 | GuiLook.or(GuiLook.nameColor, 0xFFFFFF);
+         boolean showDesc = GuiLook.cardDescriptions && cardH >= 32;
+         boolean resetShown = module.resetHudPosition != null && (isHovered || (!GuiStyle.cool() && !GuiStyle.square()));
+         int maxNameW = Math.max(1, cardW - Math.max(4, GuiLook.namePadding) - (resetShown ? resetOffset() + 50 : Math.round(40 * GuiLook.toggleWK()) + 34));
          String nameTxt = module.name;
-         while (this.textRenderer.getWidth(nameTxt) > maxNameW && nameTxt.length() > 1) {
-            nameTxt = nameTxt.substring(0, nameTxt.length() - 1);
+         if (this.textRenderer.getWidth(nameTxt) > maxNameW) {
+            while (this.textRenderer.getWidth(nameTxt + "…") > maxNameW && nameTxt.length() > 1) {
+               nameTxt = nameTxt.substring(0, nameTxt.length() - 1);
+            }
+
+            nameTxt = nameTxt.trim() + "…";
          }
 
-         GuiStyle.text(context, this.textRenderer, nameTxt, nameX, drawY + (GuiStyle.square() ? (cardH - 22) / 2 : 8), nameCol);
+         GuiParts.cur = GuiParts.CARDS;
+         int nameY = drawY + (!showDesc ? (cardH - 8) / 2 : GuiStyle.square() ? (cardH - 22) / 2 : (cardH - 28) / 2);
+         if (nameOn && GuiLook.nameOnPerLetter()) {
+            GuiStyle.textLetters(context, this.textRenderer, nameTxt, nameX, nameY, (int)(modAlpha * 255.0F), (i, n) -> GuiLook.nameOnRgb(primary, i, n));
+         } else {
+            GuiStyle.text(context, this.textRenderer, nameTxt, nameX, nameY, nameCol);
+         }
          String subtitle = module.description.isEmpty() ? (module.openSettings != null ? "Right click to configure" : "Utility module") : module.description;
-         int maxDescW = Math.max(1, cardW - (GuiStyle.square() ? 150 : !GuiStyle.cool() ? 170 : isHovered && module.resetHudPosition != null ? 130 : 84));
-         int descCol = (int)(modAlpha * 140.0F) << 24 | 0x00FFFFFF;
+         int maxDescW = maxNameW;
+         int descCol = (int)(modAlpha * Math.min(100, GuiLook.descOpacity) * 2.55F) << 24 | GuiLook.or(GuiLook.descColor, 0xFFFFFF);
          String desc = subtitle;
 
          while (this.textRenderer.getWidth(desc) > maxDescW && desc.length() > 2) {
@@ -2194,13 +3204,13 @@ public class ClickGuiScreen extends Screen {
             desc = desc.substring(0, Math.max(1, desc.length() - 1)).trim() + "…";
          }
 
-         GuiStyle.text(context, this.textRenderer, desc, nameX, drawY + (GuiStyle.square() ? (cardH - 22) / 2 + 13 : 20), descCol);
+         if (showDesc) GuiStyle.text(context, this.textRenderer, desc, nameX, drawY + (GuiStyle.square() ? (cardH - 22) / 2 + 13 : (cardH - 28) / 2 + 12), descCol);
 
          // Reset pill (only for movable HUD modules; hover-only in Cool).
          if (module.resetHudPosition != null && (isHovered || (!GuiStyle.cool() && !GuiStyle.square()))) {
             int rW = 42;
             int rH = 16;
-            int rX = cX + cardW - rW - (GuiStyle.cool() ? 66 : GuiStyle.square() ? 70 : 154);
+            int rX = cX + cardW - rW - resetOffset();
             int rY = drawY + (cardH - rH) / 2;
             boolean rHov = isHovered && mouseX >= rX && mouseX <= rX + rW && mouseY >= rY && mouseY <= rY + rH;
             GuiStyle.roundedBordered(
@@ -2218,10 +3228,12 @@ public class ClickGuiScreen extends Screen {
 
          // Toggle (knob position shows state; no ON/OFF text).
          GuiStyle.toggleSwitch(context, cX + cardW - 58, drawY + (cardH - 16) / 2, 40, 16, module.enabled, module.enabled ? 1.0F : 0.0F, primary, modAlpha);
-         if (GuiStyle.square() && module.openSettings != null) {
+         if (GuiStyle.square() && GuiLook.showChevron && module.openSettings != null) {
             boolean chHov = isHovered && mouseX >= cX + cardW - 18;
             GuiStyle.text(context, this.textRenderer, this.inlineOwner == module ? "‹" : "›", cX + cardW - 12, drawY + (cardH - 8) / 2, (int)(modAlpha * (chHov ? 255.0F : 150.0F)) << 24 | (chHov ? primary & 0x00FFFFFF : 0x00FFFFFF));
          }
+         GuiParts.cur = -1;
+         if (scaled) context.getMatrices().popMatrix();
       }
 
       context.disableScissor();
@@ -2271,12 +3283,6 @@ public class ClickGuiScreen extends Screen {
       }
    }
 
-   private void drawShadow(DrawContext context, int x, int y, int width, int height, int radius, float alpha) {
-      int a1 = (int)(alpha * 40.0F);
-      if (a1 > 0) {
-         drawModernRoundedRect(context, x, y + 2, width, height, radius, a1 << 24);
-      }
-   }
 
    private static final java.util.Set<String> PAGE_TITLES = java.util.Set.of(
       "Global Settings", "Screenshots", "Backgrounds", "Friends", "Config", "Statistics", "Notes", "Calculator", "Player Model", "Configurations"
@@ -2287,7 +3293,7 @@ public class ClickGuiScreen extends Screen {
       if (GuiStyle.square() && PAGE_TITLES.contains(text)) {
          context.getMatrices().pushMatrix();
          context.getMatrices().translate(x, y - 3);
-         context.getMatrices().scale(1.6F, 1.6F);
+         context.getMatrices().scale(GuiLook.titleScale / 100.0F, GuiLook.titleScale / 100.0F);
          GuiStyle.text(context, this.textRenderer, text, 0, 0, a << 24 | 0x00FFFFFF);
          context.getMatrices().popMatrix();
          return;
@@ -2694,7 +3700,9 @@ public class ClickGuiScreen extends Screen {
             if (imageFile.exists() && (imageFile.getName().endsWith(".png") || imageFile.getName().endsWith(".jpg"))) {
                FileInputStream fis = new FileInputStream(imageFile);
                NativeImage nativeImage = NativeImage.read(fis);
+               // Previews only: keep at most 960px wide (a full 1080p/4K screenshot was 8-33MB of memory each)
                fis.close();
+               nativeImage = downscaleForPreview(nativeImage, 960);
                int width = nativeImage.getWidth();
                int height = nativeImage.getHeight();
                this.screenshotDimensions.put(screenshot.name, width << 16 | height);
@@ -2842,7 +3850,7 @@ public class ClickGuiScreen extends Screen {
    private Identifier getOrLoadBackgroundTexture(ClickGuiScreen.BackgroundFile bg) {
       if (this.backgroundTextures.containsKey(bg.name)) {
          return this.backgroundTextures.get(bg.name);
-      } else if (bg.name.toLowerCase().endsWith(".mp4")) {
+      } else if (AnimatedTexture.isAnimated(bg.name)) {
          return null;
       } else {
          try {
@@ -2869,6 +3877,8 @@ public class ClickGuiScreen extends Screen {
                   nativeImage = NativeImage.read(new ByteArrayInputStream(bytes));
                }
 
+               // Previews only: keep at most 960px wide (a full 1080p/4K image was 8-33MB of memory each)
+               nativeImage = downscaleForPreview(nativeImage, 960);
                int width = nativeImage.getWidth();
                int height = nativeImage.getHeight();
                this.backgroundDimensions.put(bg.name, width << 16 | height);
@@ -2899,7 +3909,7 @@ public class ClickGuiScreen extends Screen {
          context.fill(previewAreaX, previewAreaY, previewAreaX + previewAreaWidth, previewAreaY + previewAreaHeight, (int)(textAlpha * 200.0F) << 24 | 1118481);
          if (this.selectedBackgroundIndex >= 0 && this.selectedBackgroundIndex < this.backgroundFiles.size()) {
             ClickGuiScreen.BackgroundFile selected = this.backgroundFiles.get(this.selectedBackgroundIndex);
-            if (selected.name.toLowerCase().endsWith(".mp4")) {
+            if (AnimatedTexture.isAnimated(selected.name)) {
                AnimatedTexture animTex = this.previewAnimatedTextures.get(selected.name);
                if (animTex == null) {
                   animTex = new AnimatedTexture(selected.file.getAbsolutePath(), "voidcyan", "preview_" + selected.name.replaceAll("[^a-zA-Z0-9_]", "_"));
@@ -2912,7 +3922,7 @@ public class ClickGuiScreen extends Screen {
                      previewTexId, previewAreaX, previewAreaY, previewAreaX + previewAreaWidth, previewAreaY + previewAreaHeight, 0.0F, 1.0F, 0.0F, 1.0F
                   );
                } else if (textAlpha > 0.5F) {
-                  String msg = "Loading video...";
+                  String msg = animTex.failed() ? "Can't play this file (use an H.264 MP4 or a GIF)" : "Loading...";
                   int msgX = previewAreaX + (previewAreaWidth - this.textRenderer.getWidth(msg)) / 2;
                   int msgY = previewAreaY + previewAreaHeight / 2 - 5;
                   context.drawTextWithShadow(this.textRenderer, Text.literal(msg), msgX, msgY, (int)(textAlpha * 180.0F) << 24 | 8421504);
@@ -2974,7 +3984,7 @@ public class ClickGuiScreen extends Screen {
          int trackWidth = width - 80 - 50;
          int trackHeight = 8;
          context.fill(trackX, trackY, trackX + trackWidth, trackY + trackHeight, (int)(alpha * 100.0F) << 24 | 4210752);
-         int fillWidth = (int)(trackWidth * this.backgroundOpacity);
+         int fillWidth = (int)(trackWidth * (1.0F - this.backgroundOpacity));
          context.fill(trackX, trackY + 1, trackX + fillWidth, trackY + trackHeight - 1, (int)(alpha * 255.0F) << 24 | this.primaryColor & 16777215);
          int handleX = trackX + fillWidth - 4;
          int handleSize = 12;
@@ -2982,7 +3992,7 @@ public class ClickGuiScreen extends Screen {
          int scaledSize = (int)(handleSize * handleScale);
          context.fill(handleX, trackY - 2, handleX + scaledSize, trackY + trackHeight + 2, (int)(alpha * 255.0F) << 24 | 16777215);
          context.drawTextWithShadow(
-            this.textRenderer, Text.literal(String.format("%.0f%%", this.backgroundOpacity * 100.0F)), trackX + trackWidth + 10, y + 8, textColor
+            this.textRenderer, Text.literal(String.format("%.0f%%", (1.0F - this.backgroundOpacity) * 100.0F)), trackX + trackWidth + 10, y + 8, textColor
          );
       }
    }
@@ -3009,369 +4019,122 @@ public class ClickGuiScreen extends Screen {
       }
    }
 
-   private void renderAnimatedGlobalSettingsTab(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
-      this.drawGlowText(context, "Global Settings", x, y, this.primaryColor, alpha);
-      int cardY = y + 40 - this.scrollOffset;
-      // Clip scrolling cards below the title so they never draw over it.
-      context.enableScissor(x - 8, y + 22, x + width + 8, this.windowY + this.windowH - 14);
-      this.renderAnimatedThemePickerCard(context, mouseX, mouseY, x, cardY, width - 20, alpha);
-      cardY += 165;
-      this.renderAnimatedModuleSettingsCard(context, mouseX, mouseY, x, cardY, width - 20, alpha);
-      cardY += 125;
-      this.renderAnimatedOverlayParticlesCard(context, mouseX, mouseY, x, cardY, width - 20, alpha);
-      cardY += 130;
-      this.renderAnimatedOptimizeCard(context, mouseX, mouseY, x, cardY, width - 20, alpha);
-      cardY += 176;
-      this.renderAnimatedCritEffectsCard(context, mouseX, mouseY, x, cardY, width - 20, alpha);
-      cardY += 66;
-      this.renderAnimatedSafeModeCard(context, mouseX, mouseY, x, cardY, width - 20, alpha);
-      context.disableScissor();
+   private static final String[] VIS_TITLES = {"Container Search Bar", "Recipe Book On Right"};
+   private static final String[] VIS_DESCS = {"Search bar above containers", "Crafting recipes on the right side"};
+
+   private static final String[] OPT_TITLES = {
+      "Optimize Items", "Optimize Chests", "Optimize Signs", "Optimize Players", "Sound Spam", "Pistons", "Chest Lids",
+      "TNT", "XP Orbs", "Falling Blocks", "Fireworks", "Item Frames", "Entity Shadows", "Don't Unload My Chunks", "Glass Blocks View"
+   };
+   private static final String[] OPT_DESCS = {
+      "Hide dropped items behind walls", "Hide chests hidden by solid blocks", "No sign text past distance", "Hide players behind walls",
+      "Max 3 of a sound per source every 10s", "Don't render pistons while they move", "Chests don't play the opening animation",
+      "Hide activated TNT", "Hide XP orbs", "Hide falling sand, gravel and powder", "Hide firework rockets and bursts",
+      "Hide item frames past 16 blocks", "No shadows under entities", "Keep chunks, saved per server and dimension",
+      "Things behind glass count as hidden (off = see through glass)"
+   };
+
+   private static boolean optValue(int i) {
+      return switch (i) {
+         case 0 -> OptimizeManager.optimizeItems;
+         case 1 -> OptimizeManager.optimizeChests;
+         case 2 -> OptimizeManager.optimizeSigns;
+         case 3 -> OptimizeManager.optimizePlayers;
+         case 4 -> OptimizeManager.optimizeSoundSpam;
+         case 5 -> OptimizeManager.optimizePistons;
+         case 6 -> OptimizeManager.optimizeChestLids;
+         case 7 -> OptimizeManager.optimizeTnt;
+         case 8 -> OptimizeManager.optimizeXpOrbs;
+         case 9 -> OptimizeManager.optimizeFallingBlocks;
+         case 10 -> OptimizeManager.optimizeFireworks;
+         case 11 -> OptimizeManager.optimizeItemFrames;
+         case 12 -> OptimizeManager.optimizeShadows;
+         case 13 -> OptimizeManager.optimizePersistentChunks;
+         default -> OptimizeManager.glassBlocksView;
+      };
    }
 
-   private void renderAnimatedSafeModeCard(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
-      int height = 92;
-      this.drawAnimatedCard(context, x, y, width, height, this.primaryColor, 0.6F, alpha);
-      if (alpha < 0.3F) return;
-      float textAlpha = Math.min(1.0F, (alpha - 0.3F) / 0.7F);
-      int textColor = (int)(textAlpha * 235.0F) << 24 | 0x00FFFFFF;
-      int subColor = (int)(textAlpha * 120.0F) << 24 | 0x00FFFFFF;
-      this.drawGlowText(context, "Safe Mode", x + 12, y + 12, this.primaryColor, textAlpha);
-      GuiStyle.text(context, this.textRenderer, this.trimWithEllipsis("Locks Health Indicators, Name Tag Items and Target HUD off", width - 84), x + 12, y + 26, subColor);
-
-      int toggleX = x + width - 58;
-      GuiStyle.toggleSwitch(context, toggleX, y + 12, 40, 16, VoidCyanClient.safeModeEnabled, VoidCyanClient.safeModeEnabled ? 1.0F : 0.0F, this.primaryColor, textAlpha);
-
-      String status = VoidCyanClient.safeModeEnabled ? "On — those modules cannot be toggled on" : "Off — all modules available";
-      GuiStyle.text(context, this.textRenderer, status, x + 12, y + 38, subColor);
-      int btnY = y + 58;
-      int btnW = 120;
-      int btnX = x + 12;
-      boolean hov = GuiStyle.inRect(mouseX, mouseY, btnX, btnY, btnW, 18);
-      GuiStyle.roundedRect(context, btnX, btnY, btnW, 18, 3, (int)(textAlpha * (hov ? 140 : 90)) << 24 | 0x2A2434);
-      GuiStyle.roundedOutline(context, btnX, btnY, btnW, 18, 3, (int)(textAlpha * (hov ? 170 : 90)) << 24 | (this.primaryColor & 0xFFFFFF));
-      String label = "Turn Safe Mode " + (VoidCyanClient.safeModeEnabled ? "Off" : "On");
-      GuiStyle.text(context, this.textRenderer, label, btnX + (btnW - this.textRenderer.getWidth(label)) / 2, btnY + 5, textColor);
-   }
-
-   private boolean handleSafeModeClick(double mouseX, double mouseY, int x, int width, int cardY) {
-      int cardW = width - 20;
-      int safeY = cardY + 420 + 176 + 66;
-      int toggleX = x + cardW - 58;
-      if (GuiStyle.inRect(mouseX, mouseY, toggleX, safeY + 12, 40, 16)
-         || GuiStyle.inRect(mouseX, mouseY, x + 12, safeY + 58, 120, 18)) {
-         VoidCyanClient.safeModeEnabled = !VoidCyanClient.safeModeEnabled;
-         if (VoidCyanClient.safeModeEnabled) {
-            VoidCyanClient.isHealthIndicatorsEnabled = false;
-            VoidCyanClient.isNameTagItemsEnabled = false;
-            VoidCyanClient.isTargetHudEnabled = false;
+   private static void optToggle(int i) {
+      switch (i) {
+         case 0 -> OptimizeManager.optimizeItems = !OptimizeManager.optimizeItems;
+         case 1 -> OptimizeManager.optimizeChests = !OptimizeManager.optimizeChests;
+         case 2 -> OptimizeManager.optimizeSigns = !OptimizeManager.optimizeSigns;
+         case 3 -> OptimizeManager.optimizePlayers = !OptimizeManager.optimizePlayers;
+         case 4 -> OptimizeManager.optimizeSoundSpam = !OptimizeManager.optimizeSoundSpam;
+         case 5 -> OptimizeManager.optimizePistons = !OptimizeManager.optimizePistons;
+         case 6 -> OptimizeManager.optimizeChestLids = !OptimizeManager.optimizeChestLids;
+         case 7 -> OptimizeManager.optimizeTnt = !OptimizeManager.optimizeTnt;
+         case 8 -> OptimizeManager.optimizeXpOrbs = !OptimizeManager.optimizeXpOrbs;
+         case 9 -> OptimizeManager.optimizeFallingBlocks = !OptimizeManager.optimizeFallingBlocks;
+         case 10 -> OptimizeManager.optimizeFireworks = !OptimizeManager.optimizeFireworks;
+         case 11 -> OptimizeManager.optimizeItemFrames = !OptimizeManager.optimizeItemFrames;
+         case 12 -> OptimizeManager.optimizeShadows = !OptimizeManager.optimizeShadows;
+         case 14 -> OptimizeManager.glassBlocksView = !OptimizeManager.glassBlocksView;
+         default -> {
+            OptimizeManager.optimizePersistentChunks = !OptimizeManager.optimizePersistentChunks;
+            com.voidcyan.client.module.PersistentChunks.onToggle();
          }
-
-         // Keep cached card toggle states in sync with the force-disabled flags.
-         for (ClickGuiScreen.ModuleInfo m : this.modules) {
-            if (m.name.equals("Health Indicators")) m.enabled = VoidCyanClient.isHealthIndicatorsEnabled;
-            else if (m.name.equals("Name Tag Items")) m.enabled = VoidCyanClient.isNameTagItemsEnabled;
-            else if (m.name.equals("Target HUD")) m.enabled = VoidCyanClient.isTargetHudEnabled;
-         }
-
-         VoidCyanClient.saveConfig();
-         return true;
       }
-
-      return false;
    }
 
-   private void renderAnimatedCritEffectsCard(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
-      int height = 66;
-      this.drawAnimatedCard(context, x, y, width, height, this.primaryColor, 0.6F, alpha);
-      if (alpha < 0.3F) return;
-      float textAlpha = Math.min(1.0F, (alpha - 0.3F) / 0.7F);
-      int textColor = (int)(textAlpha * 235.0F) << 24 | 0x00FFFFFF;
-      int subColor = (int)(textAlpha * 120.0F) << 24 | 0x00FFFFFF;
-      this.drawGlowText(context, "Crit Effects", x + 12, y + 12, this.primaryColor, textAlpha);
-      GuiStyle.text(context, this.textRenderer, "Particles or your own .obj models (Blender)", x + 12, y + 26, subColor);
+   /** Highest HUD FPS limit. */
+   private static final int HUD_FPS_MAX = 360;
 
-      int toggleX = x + width - 58;
-      GuiStyle.toggleSwitch(context, toggleX, y + 12, 40, 16, CritEffectsManager.enabled, CritEffectsManager.enabled ? 1.0F : 0.0F, this.primaryColor, textAlpha);
-
-      int count = CritEffectsManager.getEffectCount();
-      String status = count > 0 ? count + " effect(s) loaded" : "No effects — folder opens on first click";
-      GuiStyle.text(context, this.textRenderer, status, x + 12, y + 38, subColor);
-
-      int btnY = y + 38;
-      int btnW = 110;
-      int btnX = x + width - 12 - btnW;
-      boolean hov = mouseX >= btnX && mouseX <= btnX + btnW && mouseY >= btnY && mouseY <= btnY + 16;
-      GuiStyle.roundedRect(context, btnX, btnY, btnW, 16, 3, (int)(textAlpha * (hov ? 140 : 90)) << 24 | 0x2A2434);
-      GuiStyle.roundedOutline(context, btnX, btnY, btnW, 16, 3, (int)(textAlpha * (hov ? 170 : 90)) << 24 | (this.primaryColor & 0xFFFFFF));
-      String label = "Open Effects Folder";
-      GuiStyle.text(context, this.textRenderer, label, btnX + (btnW - this.textRenderer.getWidth(label)) / 2, btnY + 4, textColor);
+   /**
+    * Slider position (0..1) to a HUD FPS limit: 0 at the far left means Off, then 1 to 360. The scale is squared so the
+    * low numbers get most of the slider and every one of them can be picked.
+    */
+   private static int hudFpsFromSlider(double norm) {
+      double n = Math.max(0.0, Math.min(1.0, norm));
+      if (n < 0.01) return 0;
+      return Math.max(1, Math.min(HUD_FPS_MAX, (int)Math.round(n * n * HUD_FPS_MAX)));
    }
 
-   private void renderAnimatedOptimizeCard(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
-      int height = 154;
-      this.drawAnimatedCard(context, x, y, width, height, this.primaryColor, 0.6F, alpha);
-      if (alpha < 0.3F) return;
-      float textAlpha = Math.min(1.0F, (alpha - 0.3F) / 0.7F);
-      this.drawGlowText(context, "Optimize", x + 12, y + 12, this.primaryColor, textAlpha);
-      int textColor = (int)(textAlpha * 235.0F) << 24 | 0x00FFFFFF;
-      int toggleX = x + width - 58;
-      String[] titles = new String[]{"Optimize Items", "Optimize Chests", "Optimize Signs", "Optimize Players"};
-      String[] descs = new String[]{"Hide dropped items behind walls", "Hide chests hidden by solid blocks", "No sign text past distance", "Hide players behind walls"};
-      boolean[] vals = new boolean[]{OptimizeManager.optimizeItems, OptimizeManager.optimizeChests, OptimizeManager.optimizeSigns, OptimizeManager.optimizePlayers};
-
-      for (int i = 0; i < titles.length; i++) {
-         int rowY = y + 35 + i * 22;
-         GuiStyle.text(context, this.textRenderer, titles[i], x + 12, rowY + 1, textColor);
-         int subCol = (int)(textAlpha * 120.0F) << 24 | 0x00FFFFFF;
-         int maxW = width - 58 - 12 - 12 - this.textRenderer.getWidth(titles[i]) - 8;
-         String sub = descs[i];
-         while (this.textRenderer.getWidth(sub) > maxW && sub.length() > 1) {
-            sub = sub.substring(0, sub.length() - 1);
-         }
-
-         GuiStyle.text(context, this.textRenderer, sub, x + 12 + this.textRenderer.getWidth(titles[i]) + 8, rowY + 1, subCol);
-         GuiStyle.toggleSwitch(context, toggleX, rowY, 40, 16, vals[i], vals[i] ? 1.0F : 0.0F, this.primaryColor, textAlpha);
-      }
-
-      int sliderY = y + 130;
-      String label = "Sign Text Distance: " + OptimizeManager.signTextDistance + " blocks";
-      context.drawTextWithShadow(this.textRenderer, Text.literal(label), x + 12, sliderY - 9, textColor);
-      float ratio = (OptimizeManager.signTextDistance - 1) / 127.0F;
-      boolean sliderHover = GuiStyle.inRect(mouseX, mouseY, x + 12, sliderY + 2, 250, 14);
-      GuiStyle.slider(context, x + 12, sliderY + 6, 250, ratio, this.primaryColor, textAlpha, sliderHover);
+   /** Where a HUD FPS limit sits on its slider (the inverse of hudFpsFromSlider). */
+   private static double hudFpsToSlider(int fps) {
+      return fps <= 0 ? 0.0 : Math.sqrt(Math.min(fps, HUD_FPS_MAX) / (double)HUD_FPS_MAX);
    }
 
    private boolean listeningForEditGuiKey = false;
+   private CosmeticsPanel cosmetics;
+   private FriendsPanel friendsTab;
 
-   private void renderAnimatedModuleSettingsCard(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
-      int height = 124;
-      this.drawAnimatedCard(context, x, y, width, height, this.primaryColor, 0.6F, alpha);
-      if (!(alpha < 0.3F)) {
-         float textAlpha = Math.min(1.0F, (alpha - 0.3F) / 0.7F);
-         this.drawGlowText(context, "Module Options", x + 12, y + 12, this.primaryColor, textAlpha);
-         int sliderY = y + 35;
-         int sliderWidth = 250;
-         int textColor = (int)(alpha * 255.0F) << 24 | 16777215;
-         String label = "GUI Animation Duration: " + VoidCyanClient.guiAnimationDurationMs + "ms";
-         context.drawTextWithShadow(this.textRenderer, Text.literal(label), x + 12, sliderY - 5, textColor);
-         int trackY = sliderY + 8;
-         int trackHeight = 6;
-         context.fill(x + 12, trackY, x + 12 + sliderWidth, trackY + trackHeight, GuiStyle.square() ? (int)(alpha * 255.0F) << 24 | 0x1E232D : (int)(alpha * 100.0F) << 24 | 4210752);
-         float fillRatio = VoidCyanClient.guiAnimationDurationMs / 2000.0F;
-         int fillWidth = (int)(sliderWidth * fillRatio * alpha);
-         int fillColor = (int)(alpha * 255.0F) << 24 | this.primaryColor & 16777215;
-         context.fill(x + 12, trackY + 1, x + 12 + fillWidth, trackY + trackHeight - 1, fillColor);
-         int handleX = x + 12 + fillWidth - 4;
-         int handleSize = 8;
-         context.fill(handleX, trackY - 1, handleX + handleSize, trackY + trackHeight + 1, (int)(alpha * 255.0F) << 24 | 16777215);
-         int scaleSliderY = y + 60;
-         String scaleLabel = String.format("Click GUI Scale: %.1fx", VoidCyanClient.clickGuiScale / GuiScaleManager.CLICK_GUI_SCALE_BASE);
-         context.drawTextWithShadow(this.textRenderer, Text.literal(scaleLabel), x + 12, scaleSliderY - 5, textColor);
-         int scaleTrackY = scaleSliderY + 8;
-         context.fill(x + 12, scaleTrackY, x + 12 + sliderWidth, scaleTrackY + trackHeight, GuiStyle.square() ? (int)(alpha * 255.0F) << 24 | 0x1E232D : (int)(alpha * 100.0F) << 24 | 4210752);
-         float scaleFillRatio = (VoidCyanClient.clickGuiScale / GuiScaleManager.CLICK_GUI_SCALE_BASE - 0.5F) / 1.5F;
-         int scaleFillWidth = (int)(sliderWidth * scaleFillRatio * alpha);
-         context.fill(x + 12, scaleTrackY + 1, x + 12 + scaleFillWidth, scaleTrackY + trackHeight - 1, fillColor);
-         int scaleHandleX = x + 12 + scaleFillWidth - 4;
-         context.fill(scaleHandleX, scaleTrackY - 1, scaleHandleX + handleSize, scaleTrackY + trackHeight + 1, (int)(alpha * 255.0F) << 24 | 16777215);
-         int btnY = y + 85;
-         boolean typeHovered = mouseX >= x + 12 && mouseX <= x + 12 + sliderWidth && mouseY >= btnY && mouseY <= btnY + 16;
-         int btnColor = typeHovered ? (int)(alpha * 255.0F) << 24 | (GuiStyle.square() ? 0x222836 : 3355443) : (int)(alpha * 255.0F) << 24 | (GuiStyle.square() ? 0x161A22 : 2236962);
-         context.fill(x + 12, btnY, x + 12 + sliderWidth, btnY + 16, btnColor);
-         if (GuiStyle.square()) context.fill(x + 12, btnY, x + 12 + 2, btnY + 16, (int)(alpha * 255.0F) << 24 | (this.primaryColor & 0xFFFFFF));
-         String typeLabel = "GUI Type: " + (new String[]{"Square", "Cool", "Orbit"}[VoidCyanClient.guiType]);
-         context.drawTextWithShadow(this.textRenderer, Text.literal(typeLabel), x + 16, btnY + 4, textColor);
-         // Edit GUI Keybind row
-         int keyBtnY = y + 107;
-         String keyName = this.listeningForEditGuiKey ? "> PRESS A KEY <" : this.getKeyDisplayName(VoidCyanClient.editGuiKey);
-         String keyRowLabel = "Edit GUI Key:";
-         context.drawTextWithShadow(this.textRenderer, Text.literal(keyRowLabel), x + 16, keyBtnY + 4, textColor);
-         int kbw = Math.max(70, this.textRenderer.getWidth(keyName) + 16);
-         int kbx = x + 12 + sliderWidth - kbw;
-         boolean keyHovered = mouseX >= kbx && mouseX <= kbx + kbw && mouseY >= keyBtnY && mouseY <= keyBtnY + 16;
-         int keyBtnBg = this.listeningForEditGuiKey ? fillColor : (keyHovered ? (int)(alpha * 255.0F) << 24 | 3355443 : (int)(alpha * 255.0F) << 24 | 2236962);
-         context.fill(kbx, keyBtnY, kbx + kbw, keyBtnY + 16, keyBtnBg);
-         context.fill(kbx, keyBtnY, kbx + kbw, keyBtnY + 1, (int)(alpha * 255.0F) << 24 | this.primaryColor & 0xFFFFFF);
-         context.fill(kbx, keyBtnY + 15, kbx + kbw, keyBtnY + 16, (int)(alpha * 255.0F) << 24 | this.primaryColor & 0xFFFFFF);
-         context.fill(kbx, keyBtnY, kbx + 1, keyBtnY + 16, (int)(alpha * 255.0F) << 24 | this.primaryColor & 0xFFFFFF);
-         context.fill(kbx + kbw - 1, keyBtnY, kbx + kbw, keyBtnY + 16, (int)(alpha * 255.0F) << 24 | this.primaryColor & 0xFFFFFF);
-         context.drawTextWithShadow(this.textRenderer, Text.literal(keyName), kbx + (kbw - this.textRenderer.getWidth(keyName)) / 2, keyBtnY + 4, textColor);
-      }
+   FriendsPanel friendsPanel() {
+      if (this.friendsTab == null) this.friendsTab = new FriendsPanel();
+      return this.friendsTab;
    }
 
-   private String getKeyDisplayName(int keyCode) {
-      if (keyCode <= 0) return "NONE";
-      String name = GLFW.glfwGetKeyName(keyCode, 0);
-      if (name != null) return name.toUpperCase();
-      switch (keyCode) {
-         case 32: return "SPACE";
-         case 256: return "ESC";
-         case 257: return "ENTER";
-         case 258: return "TAB";
-         case 259: return "BACKSPACE";
-         case 262: return "RIGHT";
-         case 263: return "LEFT";
-         case 264: return "DOWN";
-         case 265: return "UP";
-         case 340: return "LSHIFT";
-         case 341: return "LCTRL";
-         case 342: return "LALT";
-         case 344: return "RSHIFT";
-         case 345: return "RCTRL";
-         case 346: return "RALT";
-         default: return "KEY_" + keyCode;
-      }
-   }
-
-   private void renderAnimatedThemePickerCard(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
-      int height = 150;
-      this.drawAnimatedCard(context, x, y, width, height, this.primaryColor, 0.6F, alpha);
-      if (!(alpha < 0.3F)) {
-         float textAlpha = Math.min(1.0F, (alpha - 0.3F) / 0.7F);
-         int textColor = (int)(textAlpha * 255.0F) << 24 | 16777215;
-         this.drawGlowText(context, "Theme & Colors", x + 12, y + 8, this.primaryColor, textAlpha);
-
-         // 1. RGB Mode Toggle
-         int btn1X = x + 12;
-         int btn1Y = y + 26;
-         int btn1W = 95;
-         int btn1H = 16;
-         boolean rgbHovered = mouseX >= btn1X && mouseX <= btn1X + btn1W && mouseY >= btn1Y && mouseY <= btn1Y + btn1H;
-         int rgbBg = VoidCyanClient.rgbChromaEnabled ? (int)(textAlpha * 180.0F) << 24 | (this.primaryColor & 16777215)
-                                                     : (rgbHovered ? (int)(textAlpha * 255.0F) << 24 | (GuiStyle.square() ? 0x222836 : 3355443) : (int)(textAlpha * (GuiStyle.square() ? 255.0F : 80.0F)) << 24 | (GuiStyle.square() ? 0x161A22 : 2236962));
-         context.fill(btn1X, btn1Y, btn1X + btn1W, btn1Y + btn1H, rgbBg);
-         this.drawGlowingBorder(context, btn1X, btn1Y, btn1W, btn1H, this.primaryColor, textAlpha * (VoidCyanClient.rgbChromaEnabled ? 0.8F : 0.4F));
-         String rgbText = "1. RGB: " + (VoidCyanClient.rgbChromaEnabled ? "ON" : "OFF");
-         context.drawTextWithShadow(this.textRenderer, Text.literal(rgbText), btn1X + 6, btn1Y + 4, textColor);
-
-         // 2. Theme Selector
-         int btn2X = x + 115;
-         int btn2Y = y + 26;
-         int btn2W = 145;
-         int btn2H = 16;
-         boolean themeHovered = mouseX >= btn2X && mouseX <= btn2X + btn2W && mouseY >= btn2Y && mouseY <= btn2Y + btn2H;
-         int themeBg = themeHovered ? (int)(textAlpha * 255.0F) << 24 | (GuiStyle.square() ? 0x222836 : 3355443) : (int)(textAlpha * (GuiStyle.square() ? 255.0F : 80.0F)) << 24 | (GuiStyle.square() ? 0x161A22 : 2236962);
-         context.fill(btn2X, btn2Y, btn2X + btn2W, btn2Y + btn2H, themeBg);
-         this.drawGlowingBorder(context, btn2X, btn2Y, btn2W, btn2H, this.primaryColor, textAlpha * 0.4F);
-         String themeText = "2. < " + VoidCyanClient.colorTheme + " >";
-         context.drawTextWithShadow(this.textRenderer, Text.literal(themeText), btn2X + 6, btn2Y + 4, textColor);
-
-         // 3. RGB Speed Slider
-         int speedY = y + 46;
-         String speedLabel = "3. RGB Speed: " + VoidCyanClient.rgbSpeed;
-         context.drawTextWithShadow(this.textRenderer, Text.literal(speedLabel), x + 12, speedY + 2, textColor);
-         int speedTrackX = x + 95;
-         int speedTrackY = speedY + 4;
-         int speedTrackW = 165;
-         context.fill(speedTrackX, speedTrackY, speedTrackX + speedTrackW, speedTrackY + 6, GuiStyle.square() ? (int)(textAlpha * 255.0F) << 24 | 0x1E232D : (int)(textAlpha * 100.0F) << 24 | 4210752);
-         float speedRatio = (VoidCyanClient.rgbSpeed - 1) / 9.0F;
-         int speedFillW = (int)(speedTrackW * speedRatio);
-         context.fill(speedTrackX, speedTrackY + 1, speedTrackX + speedFillW, speedTrackY + 5, (int)(textAlpha * 255.0F) << 24 | (this.primaryColor & 16777215));
-         int handleX = speedTrackX + speedFillW - 3;
-         context.fill(handleX, speedTrackY - 1, handleX + 6, speedTrackY + 7, (int)(textAlpha * 255.0F) << 24 | 16777215);
-
-         // Picker row: big live swatch (opens the modern modal) + quick preset swatches.
-         int pickerX = x + 12;
-         int pickerY = y + 68;
-         int pickerW = width - 24;
-         int pickerH = 60;
-         int picked = 0xFF000000 | this.colorPickerR << 16 | this.colorPickerG << 8 | this.colorPickerB;
-         int leftHalfW = pickerW / 2 - 4;
-         context.fill(pickerX, pickerY, pickerX + leftHalfW, pickerY + pickerH, picked);
-         this.drawGlowingBorder(context, pickerX, pickerY, leftHalfW, pickerH, this.primaryColor, textAlpha * 0.5F);
-         if (GuiStyle.square()) GuiStyle.roundedOutline(context, pickerX - 1, pickerY - 1, leftHalfW + 2, pickerH + 2, 0, 0xFF2A303C);
-         String pickLbl = "Click to edit";
-         GuiStyle.textCentered(context, this.textRenderer, pickLbl, pickerX + leftHalfW / 2, pickerY + pickerH / 2 - 4, (int)(textAlpha * 220.0F) << 24 | 0x00FFFFFF);
-         String hint2 = "HEX " + String.format("#%02X%02X%02X", this.colorPickerR, this.colorPickerG, this.colorPickerB);
-         GuiStyle.textCentered(context, this.textRenderer, hint2, pickerX + leftHalfW / 2, pickerY + pickerH / 2 + 8, (int)(textAlpha * 150.0F) << 24 | 0x00FFFFFF);
-         int half2X = pickerX + pickerW / 2 + 4;
-         int half2W = pickerW - pickerW / 2 - 4;
-         int presetStart = 0xFF000000 | this.colorPickerR << 16 | this.colorPickerG << 8 | this.colorPickerB;
-         int ps = (half2W - 5 * 6) / 6;
-         for (int pi = 0; pi < 6; pi++) {
-            int pc = ColorPickerModal.PRESETS[pi];
-            int px2 = half2X + pi * (ps + 6);
-            context.fill(px2, pickerY, px2 + ps, pickerY + pickerH, pc);
-            if (GuiStyle.square()) GuiStyle.roundedOutline(context, px2 - 1, pickerY - 1, ps + 2, pickerH + 2, 0, 0xFF2A303C);
-            if (pc == presetStart) {
-               this.drawGlowingBorder(context, px2, pickerY, ps, pickerH, this.primaryColor, textAlpha * 0.8F);
+   private CosmeticsPanel cosmeticsPanel() {
+      if (this.cosmetics == null) {
+         this.cosmetics = new CosmeticsPanel(new CosmeticsPanel.Host() {
+            @Override
+            public void openColor(String title, int rgb, java.util.function.IntConsumer apply) {
+               ClickGuiScreen.this.clearTextFocus();
+               ClickGuiScreen.this.colorModal = new ColorPickerModal(ClickGuiScreen.this.windowX + ClickGuiScreen.this.windowW / 2,
+                  ClickGuiScreen.this.windowY + ClickGuiScreen.this.windowH / 2, 0xFF000000 | rgb, title, "Cosmetics", apply::accept);
             }
-         }
+
+            @Override
+            public boolean setModuleEnabled(String module, boolean on, boolean current) {
+               for (ClickGuiScreen.ModuleInfo m : ClickGuiScreen.this.modules) {
+                  if (m.name.equals(module)) {
+                     if (current != on) m.toggle.run();
+                     m.enabled = on;
+                     return true;
+                  }
+               }
+               return false;
+            }
+
+            @Override
+            public Screen screen() {
+               return ClickGuiScreen.this;
+            }
+         });
       }
+      return this.cosmetics;
    }
 
-   private void renderAnimatedOverlayParticlesCard(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
-      int height = 115;
-      this.drawAnimatedCard(context, x, y, width, height, this.secondaryColor, 0.6F, alpha);
-      if (!(alpha < 0.3F)) {
-         float textAlpha = Math.min(1.0F, (alpha - 0.3F) / 0.7F);
-         this.drawGlowText(context, "Display Options", x + 12, y + 12, this.primaryColor, textAlpha);
-         this.renderAnimatedSettingsButton(context, mouseX, mouseY, x + 12, y + 40, width - 24, "Overlay Settings ->", textAlpha);
-         this.renderAnimatedSettingsButton(context, mouseX, mouseY, x + 12, y + 65, width - 24, "Particle Settings ->", textAlpha);
-         this.renderAnimatedSettingsButton(context, mouseX, mouseY, x + 12, y + 90, width - 24, "Visual Settings ->", textAlpha);
-      }
-   }
-
-   private void renderAnimatedSettingsButton(DrawContext context, int mouseX, int mouseY, int x, int y, int width, String label, float alpha) {
-      if (!(alpha <= 0.0F)) {
-         boolean isHovered = mouseX >= x && mouseX <= x + width && mouseY >= y && mouseY <= y + 20;
-         if (isHovered) {
-            Math.min(1.0F, alpha * 2.0F);
-         } else {
-            float var10000 = 0.0F;
-         }
-
-         if (GuiStyle.square()) {
-            int a = (int)(alpha * 255.0F);
-            context.fill(x, y, x + width, y + 20, a << 24 | (isHovered ? 0x1A1F2A : 0x12151C));
-            context.fill(x, y, x + width, y + 1, a << 24 | 0x1D212B);
-            context.fill(x, y + 19, x + width, y + 20, a << 24 | 0x1D212B);
-            if (isHovered) context.fill(x, y, x + 2, y + 20, a << 24 | (this.primaryColor & 0xFFFFFF));
-            context.drawTextWithShadow(this.textRenderer, Text.literal(label.replace(" ->", "")), x + 10, y + 6, a << 24 | 0xE6EAF2);
-            context.drawTextWithShadow(this.textRenderer, Text.literal("\u203a"), x + width - 14, y + 6, a << 24 | (isHovered ? (this.primaryColor & 0xFFFFFF) : 0x6E7686));
-            return;
-         }
-
-         int bgColor = isHovered ? (int)(alpha * 100.0F) << 24 | this.primaryColor & 16777215 : (int)(alpha * 50.0F) << 24 | 16777215;
-         context.fill(x, y, x + width, y + 20, bgColor);
-         int textColor = (int)(alpha * 255.0F) << 24 | 16777215;
-         context.drawTextWithShadow(this.textRenderer, Text.literal(label), x + 8, y + 6, textColor);
-      }
-   }
-
-   private void renderAnimatedFriendsTab(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
-      this.drawGlowText(context, "Friends", x, y, this.primaryColor, alpha);
-      int settingsY = y + 20;
-      int textColor = (int)(alpha * 255.0F) << 24 | 16777215;
-      context.drawTextWithShadow(this.textRenderer, Text.literal("Show Green Name Tags"), x, settingsY, textColor);
-      drawModuleSwitchStatic(context, x + 140, settingsY, VoidCyanClient.isFriendGreenNameTagsEnabled);
-      int searchY = y + 45;
-      this.renderAnimatedSearchBar(context, mouseX, mouseY, x, searchY, width - 70, alpha);
-      this.renderAnimatedAddButton(context, mouseX, mouseY, x + width - 60, searchY, 50, 30, alpha);
-      List<ClickGuiScreen.Friend> filteredFriends = new ArrayList<>();
-
-      for (ClickGuiScreen.Friend friend : this.friends) {
-         if (this.searchInput.isEmpty() || friend.name.toLowerCase().contains(this.searchInput.toLowerCase())) {
-            filteredFriends.add(friend);
-         }
-      }
-
-      int friendsTopY = searchY + 40;
-      int friendY = friendsTopY + 10 - this.scrollOffset;
-      context.enableScissor(x, friendsTopY, x + width, this.height - 10);
-
-      for (int i = 0; i < filteredFriends.size(); i++) {
-         ClickGuiScreen.Friend friendx = filteredFriends.get(i);
-         float cardProgress = friendx.animationProgress * alpha;
-         if (cardProgress > 0.0F && friendY + 35 > friendsTopY && friendY < this.height - 10) {
-            this.renderAnimatedFriendCard(context, mouseX, mouseY, x, friendY, width - 20, 35, friendx, cardProgress, i);
-         }
-
-         friendY += 45;
-      }
-
-      context.disableScissor();
-   }
 
    private void renderAnimatedConfigTab(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
       this.drawGlowText(context, "Config", x, y, this.primaryColor, alpha);
@@ -3441,95 +4204,6 @@ public class ClickGuiScreen extends Screen {
       }
    }
 
-   private void renderAnimatedSearchBar(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
-      boolean isHovered = mouseX >= x && mouseX <= x + width && mouseY >= y && mouseY <= y + 30;
-      float intensity = this.isFriendSearchFocused ? 1.0F : (isHovered ? 0.8F : 0.4F);
-      int borderColor = this.isFriendSearchFocused ? this.accentColor : this.primaryColor;
-      this.drawAnimatedCard(context, x, y, width, 30, borderColor, intensity, alpha);
-      if (alpha > 0.5F) {
-         float textAlpha = (alpha - 0.5F) * 2.0F;
-         int textColor = (int)(textAlpha * 255.0F) << 24 | (this.searchInput.isEmpty() && !this.isFriendSearchFocused ? 8421504 : 16777215);
-         String displayText;
-         if (this.isFriendSearchFocused && this.searchInput.isEmpty()) {
-            displayText = "";
-         } else if (this.searchInput.isEmpty()) {
-            displayText = "Search friends...";
-         } else {
-            displayText = this.searchInput;
-         }
-
-         context.drawTextWithShadow(this.textRenderer, Text.literal(displayText), x + 12, y + 11, textColor);
-         if (this.isFriendSearchFocused) {
-            long time = System.currentTimeMillis();
-            if (time % 1000L < 500L) {
-               int cursorX = x + 12 + this.textRenderer.getWidth(this.searchInput.substring(0, Math.min(this.textCursor, this.searchInput.length())));
-               context.fill(cursorX, y + 8, cursorX + 1, y + 22, textColor);
-            }
-         }
-      }
-   }
-
-   private void renderAnimatedAddButton(DrawContext context, int mouseX, int mouseY, int x, int y, int width, int height, float alpha) {
-      boolean isHovered = mouseX >= x && mouseX <= x + width && mouseY >= y && mouseY <= y + height;
-      float hoverScale = isHovered ? 1.1F : 1.0F;
-      int scaledWidth = (int)(width * hoverScale * alpha);
-      int scaledHeight = (int)(height * hoverScale * alpha);
-      int offsetX = (width - scaledWidth) / 2;
-      int offsetY = (height - scaledHeight) / 2;
-      this.drawAnimatedCard(context, x + offsetX, y + offsetY, scaledWidth, scaledHeight, this.primaryColor, isHovered ? 1.0F : 0.7F, alpha);
-      if (alpha > 0.5F) {
-         float textAlpha = (alpha - 0.5F) * 2.0F;
-         int textColor = (int)(textAlpha * 255.0F) << 24 | 0;
-         context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("+"), x + width / 2, y + height / 2 - 4, textColor);
-      }
-   }
-
-   private void renderAnimatedFriendCard(
-      DrawContext context, int mouseX, int mouseY, int x, int y, int width, int height, ClickGuiScreen.Friend friend, float progress, int index
-   ) {
-      boolean isHovered = mouseX >= x && mouseX <= x + width && mouseY >= y && mouseY <= y + height;
-      float delayedProgress = Math.max(0.0F, Math.min(1.0F, progress));
-      if (!(delayedProgress <= 0.01F)) {
-         int cardA = (int)(delayedProgress * 220.0F);
-         context.fill(x, y, x + width, y + height, cardA << 24 | 658964);
-         int hlA = (int)(delayedProgress * 18.0F);
-         context.fill(x + 1, y + 1, x + width - 1, y + 2, hlA << 24 | 16777215);
-         this.drawRefinedBorder(context, x, y, width, height, this.primaryColor, delayedProgress * (isHovered ? 0.7F : 0.35F));
-         int accentA2 = (int)(delayedProgress * 200.0F);
-         context.fill(x + 2, y + 3, x + 5, y + height - 3, accentA2 << 24 | this.primaryColor & 16777215);
-         if (delayedProgress > 0.25F) {
-            float textAlpha = Math.min(1.0F, (delayedProgress - 0.25F) / 0.75F);
-            int textA = (int)(textAlpha * 255.0F);
-            String initial = friend.name.isEmpty() ? "?" : String.valueOf(friend.name.charAt(0)).toUpperCase();
-            int avatarX = x + 10;
-            int avatarY = y + (height - 14) / 2;
-            int circleA = (int)(textAlpha * 180.0F);
-            context.fill(avatarX, avatarY - 1, avatarX + 16, avatarY + 15, circleA << 24 | this.primaryColor & 16777215);
-            context.fill(avatarX + 1, avatarY, avatarX + 15, avatarY + 14, (int)(textAlpha * 255.0F) << 24 | 662056);
-            context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(initial), avatarX + 8, avatarY + 3, textA << 24 | this.primaryColor & 16777215);
-            context.drawTextWithShadow(this.textRenderer, Text.literal(friend.name), x + 32, y + height / 2 - 4, textA << 24 | 15265525);
-            context.drawTextWithShadow(this.textRenderer, Text.literal("friend"), x + 32, y + height / 2 + 6, (int)(textAlpha * 120.0F) << 24 | 5275808);
-            this.renderAnimatedRemoveButton(context, mouseX, mouseY, x + width - 30, y + (height - 22) / 2, 22, 22, textAlpha);
-         }
-      }
-   }
-
-   private void renderAnimatedRemoveButton(DrawContext context, int mouseX, int mouseY, int x, int y, int width, int height, float alpha) {
-      boolean isHovered = mouseX >= x && mouseX <= x + width && mouseY >= y && mouseY <= y + height;
-      float hoverScale = isHovered ? 1.2F : 1.0F;
-      int scaledWidth = (int)(width * hoverScale);
-      int scaledHeight = (int)(height * hoverScale);
-      int offsetX = (width - scaledWidth) / 2;
-      int offsetY = (height - scaledHeight) / 2;
-      int bgColor = isHovered ? -48060 : -7864320;
-      int displayColor = (int)(alpha * 255.0F) << 24 | bgColor & 16777215;
-      context.fill(x + offsetX, y + offsetY, x + offsetX + scaledWidth, y + offsetY + scaledHeight, displayColor);
-      if (alpha > 0.5F) {
-         int textColor = (int)(alpha * 255.0F) << 24 | 16777215;
-         context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("×"), x + width / 2, y + height / 2 - 4, textColor);
-      }
-   }
-
    private void renderFloatingParticles(DrawContext context) {
       if (this.showParticles) {
          long time = System.currentTimeMillis();
@@ -3551,9 +4225,11 @@ public class ClickGuiScreen extends Screen {
 
    private int getMaxScrollOffset() {
       int visibleHeight = this.height - 120;
-      if (this.currentTab == 3) {
-         int totalHeight = 800;
-         return Math.max(0, totalHeight - visibleHeight);
+      if (this.currentTab == 8) {
+         // The wardrobe scrolls its own item grid.
+         return 0;
+      } else if (this.currentTab == 3) {
+         return Math.max(0, this.optContentH - (this.windowH - 70));
       } else if (this.currentTab == 6) {
          int rowCount = 19;
          int rowHeight = 22;
@@ -3578,10 +4254,8 @@ public class ClickGuiScreen extends Screen {
          return Math.max(0, totalHeight - (this.height - 60));
       } else      if (this.currentTab != 0) {
          if (this.currentTab == 4) {
-            int listStartY = 115;
-            int totalFriendsHeight = this.friends.size() * 45;
-            int visibleFriendsHeight = this.height - listStartY - 20;
-            return Math.max(0, totalFriendsHeight - visibleFriendsHeight);
+            // The friends panel scrolls its own lists
+            return 0;
          } else if (this.currentTab == 7 && this.extrasSubTab == 0) {
             int inputFieldH = 40;
             int resultH = 45;
@@ -3592,6 +4266,8 @@ public class ClickGuiScreen extends Screen {
             int margins = 80;
             int totalHeight = margins + inputFieldH + resultH + totalButtonsH;
             return Math.max(0, totalHeight - (this.height - 60));
+         } else if (this.currentTab == 7 && this.extrasSubTab == 1) {
+            return 0; // Farms fits without scrolling
          } else {
             int totalHeight = (int)Math.ceil(this.modules.size() / 2.0) * 125;
             return Math.max(0, totalHeight - visibleHeight);
@@ -3602,15 +4278,15 @@ public class ClickGuiScreen extends Screen {
       }
    }
 
-   private float lerp(float start, float end, float progress) {
-      return start + (end - start) * progress;
-   }
 
    public boolean charTyped(CharInput input) {
       if (this.colorModal != null && this.colorModal.charTyped(input)) {
          if (!this.colorModal.isOpen()) this.colorModal = null;
          return true;
       }
+      if (this.currentTab == 7 && this.extrasSubTab == 7 && this.skinPanel().charTyped(input.codepoint())) return true;
+      if (this.currentTab == 8 && this.cosmeticsPanel().charTyped(input.codepoint())) return true;
+      if (this.currentTab == 4 && this.friendsPanel().charTyped(input.codepoint())) return true;
       int codePoint = input.codepoint();
       if (this.hasTextFocus() && !Character.isISOControl(codePoint)) {
          String typedText = new String(Character.toChars(codePoint));
@@ -3620,8 +4296,6 @@ public class ClickGuiScreen extends Screen {
             this.targetScrollOffset = 0;
          } else if (this.isScreenshotSearchFocused) {
             this.screenshotSearchInput = this.insertString(this.screenshotSearchInput, typedText, 96);
-         } else if (this.isFriendSearchFocused) {
-            this.searchInput = this.insertString(this.searchInput, typedText, 32);
          } else if (this.isConfigNameFocused) {
             this.configNameInput = this.insertString(this.configNameInput, typedText, 32);
          } else if (this.isCalculatorInputFocused) {
@@ -3634,6 +4308,10 @@ public class ClickGuiScreen extends Screen {
             }
          } else if (this.isRecipeSearchFocused) {
             this.recipeSearch = this.insertString(this.recipeSearch, typedText, 48);
+         } else if (this.farmFocus >= 0) {
+            if (typedText.matches("[0-9.,$kKmMbB]")) {
+               boneInputs[this.farmFocus] = this.insertString(boneInputs[this.farmFocus], typedText, 16);
+            }
          } else if (this.isNoteTitleFocused && this.selectedNoteIndex >= 0 && this.selectedNoteIndex < NoteManager.notes.size()) {
             NoteManager.notes.get(this.selectedNoteIndex).title = this.insertString(NoteManager.notes.get(this.selectedNoteIndex).title, typedText, 64);
          } else if (this.isNoteContentFocused && this.selectedNoteIndex >= 0 && this.selectedNoteIndex < NoteManager.notes.size()) {
@@ -3681,6 +4359,211 @@ public class ClickGuiScreen extends Screen {
       this.inlineOwner = m;
    }
 
+   /**
+    * Module button background in the chosen GUI style: body and border (card opacity applies to both), enabled look
+    * (classic, outline, glow, side bar, solid, underline) and hover glow. Also drawn by the style editor preview.
+    */
+   /** Distance of the Reset pill's right edge from the button's right edge; keeps clear of a scaled-up toggle. */
+   static int resetOffset() {
+      return Math.max(GuiStyle.cool() ? 66 : GuiStyle.square() ? 70 : 154, Math.round(40 * GuiLook.toggleWK()) + 30);
+   }
+
+   static void drawCardChrome(DrawContext context, int cX, int drawY, int cardW, int cardH, boolean enabled, boolean isHovered, float hover, float modAlpha, int primary, int mouseX, int mouseY) {
+      int alphaInt = (int)(modAlpha * 255.0F);
+      int prgb = primary & 0x00FFFFFF;
+      float cardOpacity = VoidCyanClient.guiCardOpacity / 100.0F;
+      int autoR = GuiStyle.square() ? (GuiAtmosphere.active() ? 8 : 4) : 12;
+      int rad = Math.max(0, Math.min(GuiLook.cardRadius >= 0 ? GuiLook.cardRadius : autoR, cardH / 2));
+      int look = enabled ? GuiLook.enabledStyle : -1;
+      int glow = GuiLook.glowRgb(primary);
+      if (glow < 0) glow = prgb;
+      // Glows sit outside the button
+      if (look == 2) Round.shadow(context, cX, drawY, cardW, cardH, rad, 9, (int)(modAlpha * Math.min(255.0F, 120.0F * GuiLook.glowFactor())) << 24 | glow);
+      if (GuiLook.hoverGlow && hover > 0.01F) Round.shadow(context, cX, drawY, cardW, cardH, rad, 7, (int)(modAlpha * 80.0F * hover) << 24 | (enabled ? glow : 0xFFFFFF));
+      int hoverRgb = GuiLook.hoverRgb(primary);
+      drawHoverFx(context, cX, drawY, cardW, cardH, rad, hover, modAlpha, hoverRgb, true);
+
+      // Neutral body and border (the look of a disabled button)
+      int bgCol;
+      int borderCol;
+      if (GuiStyle.square()) {
+         bgCol = (int)(alphaInt * cardOpacity) << 24 | (isHovered ? 0x1A1E28 : 0x12151C);
+         borderCol = (int)(modAlpha * (isHovered ? 90.0F : 34.0F) * cardOpacity) << 24 | 0x00FFFFFF;
+      } else {
+         bgCol = (int)(alphaInt * 0.9F * cardOpacity) << 24 | GuiStyle.pal(isHovered ? 0x1D1826 : 0x161220);
+         borderCol = (int)(modAlpha * (isHovered ? 130.0F : 42.0F) * cardOpacity) << 24 | 0x00FFFFFF;
+      }
+
+      switch (look) {
+         case 0, 2 -> {
+            if (GuiStyle.square()) {
+               bgCol = (int)(alphaInt * cardOpacity) << 24 | GuiStyle.blend(0x12151C, primary, 0.10F);
+               borderCol = (int)(modAlpha * 150.0F * cardOpacity) << 24 | prgb;
+            } else {
+               bgCol = (int)(alphaInt * 0.9F * cardOpacity) << 24 | GuiStyle.blend(GuiStyle.pal(0x151020), primary, 0.10F);
+               borderCol = (int)(modAlpha * ((GuiStyle.cool() ? 80 : 190) + hover * 65.0F) * cardOpacity) << 24 | prgb;
+            }
+         }
+         case 1 -> borderCol = (int)(modAlpha * 235.0F * Math.max(0.5F, cardOpacity)) << 24 | prgb;
+         case 4 -> {
+            bgCol = (int)(alphaInt * 0.92F * Math.max(0.55F, cardOpacity)) << 24 | GuiStyle.blend(GuiStyle.pal(0x151020), primary, 0.42F);
+            borderCol = (int)(modAlpha * 220.0F * Math.max(0.55F, cardOpacity)) << 24 | prgb;
+         }
+         default -> {
+         }
+      }
+
+      if (GuiLook.cardColor >= 0 && look < 0) bgCol = bgCol & 0xFF000000 | GuiLook.cardColor & 0xFFFFFF;
+      if (GuiLook.cardOnColor >= 0 && look >= 0) bgCol = bgCol & 0xFF000000 | GuiLook.cardOnColor & 0xFFFFFF;
+      int bt = Math.max(0, Math.min(6, GuiLook.cardBorder));
+      if (!GuiParts.bg(context, GuiParts.CARDS, cX, drawY, cardW, cardH, rad, bgCol, borderCol, modAlpha)) {
+         if (bt > 0) Round.rect(context, cX, drawY, cardW, cardH, rad, borderCol);
+         Round.rect(context, cX + bt, drawY + bt, cardW - bt * 2, cardH - bt * 2, Math.max(0, rad - bt), bgCol);
+      }
+      if (cardOpacity > 0.01F) GuiAtmosphere.cardLight(context, cX, drawY, cardW, cardH, rad, mouseX, mouseY, modAlpha * cardOpacity);
+      if (look == 3 || look == 0 && GuiStyle.cool()) {
+         int bh = Math.max(4, cardH - 24);
+         Round.rect(context, cX + 5, drawY + (cardH - bh) / 2, 3, bh, 1, alphaInt << 24 | prgb);
+      }
+
+      if (look == 5) Round.rect(context, cX + 10, drawY + cardH - 4, cardW - 20, 2, 1, alphaInt << 24 | prgb);
+      drawHoverFx(context, cX, drawY, cardW, cardH, rad, hover, modAlpha, hoverRgb, false);
+   }
+
+   /** The chosen hover effect (GuiLook.hoverStyle). The "under" parts go behind the button, the rest on top of it. */
+   static void drawHoverFx(DrawContext c, int x, int y, int w, int h, int rad, float hover, float a, int rgb, boolean under) {
+      int style = GuiLook.hoverStyle;
+      if (style <= 0 || hover <= 0.01F || w <= 4 || h <= 4) return;
+      float k = a * hover;
+      long now = System.currentTimeMillis();
+      if (under) {
+         if (style == 9) Round.shadow(c, x, y, w, h, rad, 10, (int)(k * 170.0F) << 24 | rgb);
+         else if (style == 12) Round.shadow(c, x + 1, y + 4, w, h, rad, 8, (int)(k * 150.0F) << 24);
+         return;
+      }
+      switch (style) {
+         case 1 -> Round.outline(c, x, y, w, h, rad, (int)(k * 235.0F) << 24 | rgb);
+         case 2 -> {
+            // Bar on the left that grows out from the middle
+            int bh = Math.max(2, Math.round((h - 12) * hover));
+            Round.rect(c, x + 4, y + (h - bh) / 2, 3, bh, 1, (int)(a * 255.0F) << 24 | rgb);
+         }
+         case 3 -> {
+            // Line along the bottom that grows out from the middle
+            int uw = Math.max(2, Math.round((w - 20) * hover));
+            Round.rect(c, x + (w - uw) / 2, y + h - 4, uw, 2, 1, (int)(a * 255.0F) << 24 | rgb);
+         }
+         case 4 -> {
+            // Tint that sweeps in from the left with a bright edge
+            int fw = Math.round(w * hover);
+            for (int sx = x; sx < x + fw; sx += 2) cardStrip(c, x, y, w, h, rad, sx, 2, (int)(a * 50.0F) << 24 | rgb);
+            if (hover < 0.99F) cardStrip(c, x, y, w, h, rad, x + fw - 2, 2, (int)(k * 200.0F) << 24 | rgb);
+         }
+         case 5 -> {
+            // Color fading from the left edge to the right
+            for (int sx = x; sx < x + w; sx += 2) {
+               float f = 1.0F - (sx - x) / (float)w;
+               cardStrip(c, x, y, w, h, rad, sx, 2, (int)(k * 90.0F * f * f) << 24 | rgb);
+            }
+         }
+         case 6 -> {
+            // A band of light that keeps sliding across
+            float phase = now % 1600L / 1600.0F;
+            int band = 14, bx = Math.round(x - band * 2 + (w + band * 4) * phase);
+            for (int sx = bx - band; sx < bx + band; sx += 2) {
+               float f = 1.0F - Math.abs(sx + 1 - bx) / (float)band;
+               cardStrip(c, x, y, w, h, rad, sx, 2, (int)(k * 75.0F * f) << 24 | GuiStyle.blend(rgb, 0xFFFFFF, 0.6F) & 0xFFFFFF);
+            }
+            Round.outline(c, x, y, w, h, rad, (int)(k * 90.0F) << 24 | rgb);
+         }
+         case 7 -> {
+            // Brackets that slide in to the corners
+            int len = Math.max(4, Math.min(12, h / 3)), off = 2 + Math.round((1.0F - hover) * 6.0F), col = (int)(k * 255.0F) << 24 | rgb;
+            int l = x - off, t = y - off, r = x + w + off, b = y + h + off;
+            c.fill(l, t, l + len, t + 2, col);
+            c.fill(l, t, l + 2, t + len, col);
+            c.fill(r - len, t, r, t + 2, col);
+            c.fill(r - 2, t, r, t + len, col);
+            c.fill(l, b - 2, l + len, b, col);
+            c.fill(l, b - len, l + 2, b, col);
+            c.fill(r - len, b - 2, r, b, col);
+            c.fill(r - 2, b - len, r, b, col);
+         }
+         case 8 -> {
+            // Outline with a ring that keeps pulsing out from it
+            float p = now % 1100L / 1100.0F;
+            Round.outline(c, x, y, w, h, rad, (int)(k * 220.0F) << 24 | rgb);
+            int e = 1 + Math.round(p * 4.0F);
+            Round.outline(c, x - e, y - e, w + e * 2, h + e * 2, rad + e, (int)(k * 160.0F * (1.0F - p)) << 24 | rgb);
+         }
+         case 9 -> {
+            // Bright double edge (its glow is drawn underneath)
+            Round.outline(c, x, y, w, h, rad, (int)(k * 255.0F) << 24 | GuiStyle.blend(rgb, 0xFFFFFF, 0.45F) & 0xFFFFFF);
+            Round.outline(c, x + 1, y + 1, w - 2, h - 2, Math.max(0, rad - 1), (int)(k * 170.0F) << 24 | rgb);
+         }
+         case 10 -> {
+            // Two lights chasing each other around the edge
+            Round.outline(c, x, y, w, h, rad, (int)(k * 60.0F) << 24 | rgb);
+            float r0 = Math.max(0, Math.min(rad, Math.min(w, h) / 2) - 1);
+            float x0 = x, y0 = y, x1 = x + w - 2, y1 = y + h - 2;
+            float lw = Math.max(0, x1 - x0 - 2 * r0), lh = Math.max(0, y1 - y0 - 2 * r0);
+            float per = 2 * lw + 2 * lh + (float)(2 * Math.PI * r0);
+            float head = per * (now % 2400L / 2400.0F), trail = per * 0.2F;
+            int steps = 26;
+            for (int lap = 0; lap < 2; lap++) {
+               for (int j = steps; j >= 0; j--) {
+                  float[] pt = edgePoint(x0, y0, x1, y1, r0, head + lap * per / 2 - j * trail / steps);
+                  int px = Math.round(pt[0]), py = Math.round(pt[1]);
+                  float f = 1.0F - j / (float)steps;
+                  c.fill(px, py, px + 2, py + 2, (int)(k * 255.0F * f) << 24 | (j == 0 ? GuiStyle.blend(rgb, 0xFFFFFF, 0.6F) & 0xFFFFFF : rgb));
+               }
+            }
+         }
+         case 11 -> Round.outline(c, x, y, w, h, rad, (int)(k * 110.0F) << 24 | rgb);
+         default -> {
+         }
+      }
+   }
+
+   /** One 'sw' wide column of a rounded button, cut to its rounded corners. */
+   private static void cardStrip(DrawContext c, int x, int y, int w, int h, int rad, int sx, int sw, int argb) {
+      int x0 = Math.max(x, sx), x1 = Math.min(x + w, sx + sw);
+      if (x1 <= x0 || (argb >>> 24) == 0) return;
+      int r = Math.min(rad, Math.min(w, h) / 2);
+      float mid = (x0 + x1) / 2.0F;
+      float d = mid < x + r ? x + r - mid : mid > x + w - r ? mid - (x + w - r) : 0.0F;
+      int inset = d > 0.0F ? Math.round(r - (float)Math.sqrt(Math.max(0.0F, r * r - d * d))) : 0;
+      if (inset * 2 >= h) return;
+      c.fill(x0, y + inset, x1, y + h - inset, argb);
+   }
+
+   /** The point 's' along the edge of a rounded box (clockwise from the top left), for lights that run around it. */
+   private static float[] edgePoint(float x0, float y0, float x1, float y1, float r, float s) {
+      float lw = Math.max(0, x1 - x0 - 2 * r), lh = Math.max(0, y1 - y0 - 2 * r), q = (float)(Math.PI * r / 2);
+      float per = 2 * lw + 2 * lh + 4 * q;
+      if (per <= 0.0F) return new float[]{x0, y0};
+      s = (s % per + per) % per;
+      if (s < lw) return new float[]{x0 + r + s, y0};
+      s -= lw;
+      if (s < q) return arc(x1 - r, y0 + r, r, -Math.PI / 2 + s / r);
+      s -= q;
+      if (s < lh) return new float[]{x1, y0 + r + s};
+      s -= lh;
+      if (s < q) return arc(x1 - r, y1 - r, r, s / r);
+      s -= q;
+      if (s < lw) return new float[]{x1 - r - s, y1};
+      s -= lw;
+      if (s < q) return arc(x0 + r, y1 - r, r, Math.PI / 2 + s / r);
+      s -= q;
+      if (s < lh) return new float[]{x0, y1 - r - s};
+      s -= lh;
+      return arc(x0 + r, y0 + r, r, Math.PI + Math.min(q, s) / Math.max(0.001F, r));
+   }
+
+   private static float[] arc(float cx, float cy, float r, double ang) {
+      return new float[]{cx + r * (float)Math.cos(ang), cy + r * (float)Math.sin(ang)};
+   }
+
    private int inlinePanelH() {
       return this.inlineSettings.inlineHeight() + 26;
    }
@@ -3693,22 +4576,24 @@ public class ClickGuiScreen extends Screen {
 
    private void renderInlineSettings(DrawContext context, int mx, int my, int clipTop, int clipBottom) {
       if (this.inlineSettings == null) return;
-      int primary = VoidCyanClient.getPrimaryColor() & 0xFFFFFF;
+      int primary = GuiLook.accent() & 0xFFFFFF;
       int x = this.inlineX;
       int y = this.inlineY;
       int w = this.inlineW;
       int h = this.inlinePanelH();
       context.enableScissor(x - 4, clipTop, x + w + 4, clipBottom);
-      GuiStyle.roundedBordered(context, x, y, w, h, 8, 0xF2120E1A, 0xC8000000 | primary);
+      GuiStyle.roundedBordered(context, x, y, w, h, 8, 0xF2000000 | SettingsStyle.bgColor, 0xC8000000 | primary);
       GuiStyle.text(context, this.textRenderer, this.inlineOwner.name + " settings", x + 10, y + 7, 0xFF000000 | primary);
-      GuiStyle.text(context, this.textRenderer, "\u2715", x + w - 16, y + 7, 0xFFFFFFFF);
+      GuiStyle.text(context, this.textRenderer, "\u2715", x + w - 16, y + 7, 0xFF000000 | SettingsStyle.textColor);
+      this.inlineSettings.inlineClip(clipTop + 2, clipBottom - 2);
       this.inlineSettings.renderInline(context, x, y + 22, w, mx, my);
       context.disableScissor();
    }
 
    private boolean handleInlineClick(double mx, double my) {
       int h = this.inlinePanelH();
-      if (!GuiStyle.inRect(mx, my, this.inlineX, this.inlineY, this.inlineW, h)) {
+      if (!GuiStyle.inRect(mx, my, this.inlineX, this.inlineY, this.inlineW, h)
+         && !this.inlineSettings.inlinePopupContains(mx, my, this.inlineX, this.inlineY + 22, this.inlineW)) {
          this.suppressOpen = this.inlineOwner;
          this.closeInlineSettings();
          return false;
@@ -3731,6 +4616,16 @@ public class ClickGuiScreen extends Screen {
          if (!this.colorModal.isOpen()) this.colorModal = null;
          return true;
       }
+      // Escape closes the customizer panel first
+      if (this.custOpen && input.key() == 256) {
+         this.closeCustomizerPanel();
+         return true;
+      }
+      // Picking the Transform key, typing a skin name
+      if (this.currentTab == 8 && this.cosmeticsPanel().keyPressed(input.key())) return true;
+      // Typing in the friends tab (search, a name, a message)
+      if (this.currentTab == 4 && this.friendsPanel().keyPressed(input.key(), input.modifiers())) return true;
+      if (this.currentTab == 7 && this.extrasSubTab == 7 && this.skinPanel().keyPressed(input.key(), input.modifiers())) return true;
 
       if (this.inlineSettings != null) {
          if (this.inlineSettings.wantsKeys()) {
@@ -3791,12 +4686,12 @@ public class ClickGuiScreen extends Screen {
                         this.moduleSearchInput = this.insertString(this.moduleSearchInput, clipboard, 64);
                      } else if (this.isScreenshotSearchFocused) {
                         this.screenshotSearchInput = this.insertString(this.screenshotSearchInput, clipboard, 96);
-                     } else if (this.isFriendSearchFocused) {
-                        this.searchInput = this.insertString(this.searchInput, clipboard, 32);
                      } else if (this.isConfigNameFocused) {
                         this.configNameInput = this.insertString(this.configNameInput, clipboard, 32);
                      } else if (this.isCalculatorInputFocused) {
                         this.calculatorInput = this.insertString(this.calculatorInput, clipboard, 128);
+                     } else if (this.farmFocus >= 0) {
+                        boneInputs[this.farmFocus] = this.insertString(boneInputs[this.farmFocus], clipboard.replaceAll("[^0-9.,$kKmMbB]", ""), 16);
                      } else if (this.isNoteTitleFocused && this.selectedNoteIndex >= 0 && this.selectedNoteIndex < NoteManager.notes.size()) {
                         NoteManager.notes.get(this.selectedNoteIndex).title = this.insertString(
                            NoteManager.notes.get(this.selectedNoteIndex).title, clipboard, 64
@@ -3819,6 +4714,19 @@ public class ClickGuiScreen extends Screen {
                }
             }
 
+            if ((keyCode == 258 || keyCode == 257 || keyCode == 335) && this.farmFocus >= 0) {
+               // Tab / Enter jumps to the next farm box (Shift+Tab goes back)
+               boolean back = keyCode == 258 && (GLFW.glfwGetKey(window, 340) == 1 || GLFW.glfwGetKey(window, 344) == 1);
+               int next = this.farmFocus + (back ? -1 : 1);
+               if (next < 0 || next >= boneInputs.length) {
+                  this.clearTextFocus();
+               } else {
+                  this.farmFocus = next;
+                  this.textCursor = boneInputs[next].length();
+               }
+               return true;
+            }
+
             if (keyCode == 263) {
                this.textCursor = Math.max(0, this.textCursor - 1);
                return true;
@@ -3832,14 +4740,14 @@ public class ClickGuiScreen extends Screen {
                   this.targetScrollOffset = 0;
                } else if (this.isScreenshotSearchFocused) {
                   this.screenshotSearchInput = this.removeLastCharacter(this.screenshotSearchInput);
-               } else if (this.isFriendSearchFocused) {
-                  this.searchInput = this.removeLastCharacter(this.searchInput);
                } else if (this.isConfigNameFocused) {
                   this.configNameInput = this.removeLastCharacter(this.configNameInput);
                } else if (this.isCalculatorInputFocused) {
                   this.calculatorInput = this.removeLastCharacter(this.calculatorInput);
                } else if (this.isRecipeSearchFocused) {
                   this.recipeSearch = this.removeLastCharacter(this.recipeSearch);
+               } else if (this.farmFocus >= 0) {
+                  boneInputs[this.farmFocus] = this.removeLastCharacter(boneInputs[this.farmFocus]);
                } else if (this.isNoteTitleFocused && this.selectedNoteIndex >= 0 && this.selectedNoteIndex < NoteManager.notes.size()) {
                   NoteManager.notes.get(this.selectedNoteIndex).title = this.removeLastCharacter(NoteManager.notes.get(this.selectedNoteIndex).title);
                } else if (this.isNoteContentFocused && this.selectedNoteIndex >= 0 && this.selectedNoteIndex < NoteManager.notes.size()) {
@@ -3860,8 +4768,6 @@ public class ClickGuiScreen extends Screen {
             } else {
                if (this.isScreenshotSearchFocused) {
                   this.commitScreenshotRename();
-               } else if (this.isFriendSearchFocused) {
-                  this.addFriendFromInput();
                } else if (this.isConfigNameFocused) {
                   this.saveNamedConfigFromInput();
                } else if (this.isNoteContentFocused && this.selectedNoteIndex >= 0 && this.selectedNoteIndex < NoteManager.notes.size()) {
@@ -3880,23 +4786,23 @@ public class ClickGuiScreen extends Screen {
    private boolean hasTextFocus() {
       return this.isModuleSearchFocused
          || this.isScreenshotSearchFocused
-         || this.isFriendSearchFocused
          || this.isConfigNameFocused
          || this.isNoteTitleFocused
          || this.isNoteContentFocused
          || this.isCalculatorInputFocused
-         || this.isRecipeSearchFocused;
+         || this.isRecipeSearchFocused
+         || this.farmFocus >= 0;
    }
 
    private void clearTextFocus() {
       this.isModuleSearchFocused = false;
       this.isScreenshotSearchFocused = false;
-      this.isFriendSearchFocused = false;
       this.isConfigNameFocused = false;
       this.isNoteTitleFocused = false;
       this.isNoteContentFocused = false;
       this.isCalculatorInputFocused = false;
       this.isRecipeSearchFocused = false;
+      this.farmFocus = -1;
       this.textCursor = 0;
    }
 
@@ -3933,14 +4839,14 @@ public class ClickGuiScreen extends Screen {
          return this.moduleSearchInput;
       } else if (this.isScreenshotSearchFocused) {
          return this.screenshotSearchInput;
-      } else if (this.isFriendSearchFocused) {
-         return this.searchInput;
       } else if (this.isConfigNameFocused) {
          return this.configNameInput;
       } else if (this.isCalculatorInputFocused) {
          return this.calculatorInput;
       } else if (this.isRecipeSearchFocused) {
          return this.recipeSearch;
+      } else if (this.farmFocus >= 0) {
+         return boneInputs[this.farmFocus];
       } else if (this.isNoteTitleFocused && this.selectedNoteIndex >= 0 && this.selectedNoteIndex < NoteManager.notes.size()) {
          return NoteManager.notes.get(this.selectedNoteIndex).title;
       } else {
@@ -3959,31 +4865,19 @@ public class ClickGuiScreen extends Screen {
          this.moduleSearchInput = text;
       } else if (this.isScreenshotSearchFocused) {
          this.screenshotSearchInput = text;
-      } else if (this.isFriendSearchFocused) {
-         this.searchInput = text;
       } else if (this.isConfigNameFocused) {
          this.configNameInput = text;
       } else if (this.isCalculatorInputFocused) {
          this.calculatorInput = text;
       } else if (this.isRecipeSearchFocused) {
          this.recipeSearch = text;
+      } else if (this.farmFocus >= 0) {
+         boneInputs[this.farmFocus] = text;
       } else if (this.isNoteTitleFocused && this.selectedNoteIndex >= 0 && this.selectedNoteIndex < NoteManager.notes.size()) {
          NoteManager.notes.get(this.selectedNoteIndex).title = text;
       } else if (this.isNoteContentFocused && this.selectedNoteIndex >= 0 && this.selectedNoteIndex < NoteManager.notes.size()) {
          NoteManager.notes.get(this.selectedNoteIndex).content = text;
       }
-   }
-
-   private void addFriendFromInput() {
-      String name = this.searchInput.trim();
-      if (!name.isEmpty() && !VoidCyanClient.friends.contains(name)) {
-         this.friends.add(new ClickGuiScreen.Friend(name));
-         VoidCyanClient.friends.add(name);
-         VoidCyanClient.saveConfig();
-      }
-
-      this.searchInput = "";
-      this.isFriendSearchFocused = false;
    }
 
    private void commitScreenshotRename() {
@@ -4014,6 +4908,8 @@ public class ClickGuiScreen extends Screen {
    }
 
    public boolean mouseClicked(Click click, boolean doubled) {
+      // Window is flipping out
+      if (this.closing) return true;
       GuiScaleManager.update(this.client);
       if (this.colorModal != null) {
          boolean consumed = this.colorModal.mouseClicked(GuiScaleManager.toLogical(click));
@@ -4022,6 +4918,8 @@ public class ClickGuiScreen extends Screen {
       }
       double mouseX = GuiScaleManager.toLogical((double)click.x());
       double mouseY = GuiScaleManager.toLogical((double)click.y());
+      if (this.handleCustomizerClick(mouseX, mouseY, click.button())) return true;
+      if (GuiTypeDropdown.handleClick(mouseX, mouseY)) return true;
       this.suppressOpen = null;
       if (this.inlineSettings != null && this.handleInlineClick(mouseX, mouseY)) {
          return true;
@@ -4043,7 +4941,7 @@ public class ClickGuiScreen extends Screen {
          if (!GuiStyle.orbitSkin && button == 0 && mouseX >= winX && mouseX <= winX + GuiStyle.SIDEBAR_W && mouseY >= winY && mouseY <= winY + winH) {
             if (GuiStyle.square()) {
                for (int ci = 0; ci < MODULE_CATEGORIES.length; ci++) {
-                  if (GuiStyle.inRect(mouseX, mouseY, winX + 8, winY + SQ_CAT_TOP + ci * this.sqCatStep(winH), GuiStyle.SIDEBAR_W - 16, 23)) {
+                  if (GuiStyle.inRect(mouseX, mouseY, winX + 8, winY + sqCatTop() + ci * this.sqCatStep(winH), GuiStyle.SIDEBAR_W - 16, sqCatH())) {
                      this.clearTextFocus();
                      this.selectedModuleCategory = MODULE_CATEGORIES[ci];
                      this.scrollOffset = 0;
@@ -4053,8 +4951,14 @@ public class ClickGuiScreen extends Screen {
                   }
                }
 
+               int[] dc = this.sqDiscord(winX, winY, winH);
+               if (GuiStyle.inRect(mouseX, mouseY, dc[0], dc[1] - 1, dc[2], 11)) {
+                  this.openDiscord();
+                  return true;
+               }
+
                for (int ti = 1; ti < this.tabNames.length; ti++) {
-                  if (GuiStyle.inRect(mouseX, mouseY, this.sqBtnX(winX, ti), this.sqBtnY(winY, winH), 15, 15)) {
+                  if (GuiStyle.inRect(mouseX, mouseY, this.sqBtnX(winX, ti), this.sqBtnY(winY, winH, ti), this.sqBtnSize(), this.sqBtnSize())) {
                      this.clearTextFocus();
                      if (ti != 7) {
                         this.selectedNoteIndex = -1;
@@ -4119,12 +5023,12 @@ public class ClickGuiScreen extends Screen {
             int innerX = contentX + 10 + 14;
             int innerW = contentWidth - 20 - 28;
             int headerY = winY + 10 + 10 - 2;
-            int searchPillW = Math.min(240, innerW / 3);
+            int searchPillW = GuiLook.searchW(innerW);
             int searchPillY = headerY - 3;
             int chipsY = searchPillY + 20 + 8;
             int countY = chipsY + 13;
             int chipsRowY = countY + 13;
-            int listStartY = chipsRowY + 22;
+            int listStartY = chipsRowY + Math.max(10, GuiLook.chipHeight) + 4;
             int sbX = innerX + innerW - 2;
             int trackH = winY + winH - 10 - 10 - listStartY;
             if (GuiStyle.inRect(mouseX, mouseY, sbX - 3, listStartY, 8, trackH)) {
@@ -4168,10 +5072,10 @@ public class ClickGuiScreen extends Screen {
                if (button == 0 && this.handleBackgroundsClick(mouseX, mouseY, innerXc, innerYc, innerWc)) return true;
                break;
             case 3:
-               if (button == 0 && this.handleGlobalClick(mouseX, mouseY, innerXc, innerYc, innerWc)) return true;
+               if (this.handleSectionsClick(mouseX, mouseY, button)) return true;
                break;
             case 4:
-               if (button == 0 && this.handleFriendsClick(mouseX, mouseY, innerXc, innerYc, innerWc)) return true;
+               if (this.friendsPanel().click(mouseX, mouseY, button)) return true;
                break;
             case 5:
                if (button == 0 && this.handleConfigClick(mouseX, mouseY, innerXc, innerYc, innerWc)) return true;
@@ -4180,7 +5084,11 @@ public class ClickGuiScreen extends Screen {
                if (button == 0 && this.handleStatsClick(mouseX, mouseY, innerXc, innerYc, innerWc)) return true;
                break;
             case 7:
-               if (button == 0 && this.handleExtrasClick(mouseX, mouseY, innerXc, innerYc, innerWc)) return true;
+               // The recipe book also takes right-click (an item's uses) and the back mouse button
+               if ((button == 0 || this.extrasSubTab == 3) && this.handleExtrasClick(mouseX, mouseY, innerXc, innerYc, innerWc, button)) return true;
+               break;
+            case 8:
+               if (this.cosmeticsPanel().click(mouseX, mouseY, button)) return true;
                break;
          }
       }
@@ -4189,10 +5097,16 @@ public class ClickGuiScreen extends Screen {
    }
 
    /** Right-click on a module card opens its settings screen. */
+   private boolean moduleRightClick;
+
+   /** Right-click on a module card opens its settings (the same hit test as a left click). */
    private boolean handleModulesClickRight(int button, double mouseX, double mouseY, int x, int y, int width) {
-      // Right-click intentionally does nothing on module cards; settings open via
-      // left-click anywhere except the Reset pill and the toggle switch.
-      return false;
+      this.moduleRightClick = true;
+      try {
+         return this.handleModulesClick(mouseX, mouseY, x, y, width);
+      } finally {
+         this.moduleRightClick = false;
+      }
    }
 
    private void openDiscord() {
@@ -4207,7 +5121,8 @@ public class ClickGuiScreen extends Screen {
       GuiScaleManager.update(this.client);
       double mouseXx = GuiScaleManager.toLogical(mouseX);
       double mouseYx = GuiScaleManager.toLogical(mouseY);
-      if (this.currentTab == 7 && this.extrasSubTab == 3 && this.selectedNoteIndex >= 0) {
+      if (this.custOpen && this.custPanel != null && this.custPanel.mouseScrolled(mouseXx, mouseYx, verticalAmount)) return true;
+      if (this.currentTab == 7 && this.extrasSubTab == 4 && this.selectedNoteIndex >= 0) {
          this.noteContentScrollOffset = Math.max(0, this.noteContentScrollOffset - (int)(verticalAmount * 11.0));
          return true;
       } else if (this.client != null && !this.client.isWindowFocused()) {
@@ -4219,21 +5134,30 @@ public class ClickGuiScreen extends Screen {
          int innerX = contentX + 24;
          int innerW = this.windowW - this.sbw() - 20 - 28;
          int headerY = this.windowY + 20 - 2;
-         int searchPillW = Math.min(240, innerW / 3);
+         int searchPillW = GuiLook.searchW(innerW);
          int searchPillX = innerX + innerW - searchPillW;
          int searchPillY = headerY - 3;
-         if (mouseXx >= searchPillX && mouseXx <= searchPillX + searchPillW && mouseYx >= searchPillY && mouseYx <= searchPillY + 20) {
+         if (mouseXx >= searchPillX && mouseXx <= searchPillX + searchPillW && mouseYx >= searchPillY && mouseYx <= searchPillY + Math.max(10, GuiLook.searchHeight)) {
             return false;
          }
       }
 
+         if (this.currentTab == 8 && this.cosmeticsPanel().scroll(mouseXx, mouseYx, verticalAmount)) return true;
+         if (this.currentTab == 7 && this.extrasSubTab == 3 && this.recipeViewer().scroll(mouseXx, mouseYx, verticalAmount)) return true;
+         if (this.currentTab == 4 && this.friendsPanel().scroll(mouseXx, mouseYx, verticalAmount)) return true;
+         // An open option list in the inline settings panel scrolls itself
+         if (this.inlineSettings != null && this.inlineSettings.scrollInlinePopup(mouseXx, mouseYx, this.inlineX, this.inlineY + 22, this.inlineW, verticalAmount)) return true;
          int maxScroll = this.getMaxScrollOffset();
          if (maxScroll <= 0) {
             return super.mouseScrolled(mouseXx, mouseYx, horizontalAmount, verticalAmount);
          } else if (verticalAmount == 0.0) {
             return true;
          } else {
-            int scrollAmount = (int)Math.round(-Math.signum(verticalAmount) * 30.0);
+            // Scale by the real wheel amount: smooth/free-spin wheels send many fractional events,
+            // and treating each as a full notch made the list race away on its own.
+            double notches = Math.max(-3.0, Math.min(3.0, verticalAmount));
+            int scrollAmount = (int)Math.round(-notches * 30.0);
+            if (scrollAmount == 0) return true;
             this.targetScrollOffset = Math.max(0, Math.min(maxScroll, this.targetScrollOffset + scrollAmount));
             return true;
          }
@@ -4245,9 +5169,28 @@ public class ClickGuiScreen extends Screen {
       if (this.colorModal != null && this.colorModal.mouseDragged(GuiScaleManager.toLogical(click))) {
          return true;
       }
+      if (this.custOpen && this.custPanel != null && this.custPanel.mouseDragged(GuiScaleManager.toLogical((double)click.x()), GuiScaleManager.toLogical((double)click.y()))) return true;
 
       if (this.inlineSettings != null && this.inlineSettings.isDraggingInline()) {
          this.inlineSettings.dragInline(GuiScaleManager.toLogical((double)click.x()), this.inlineX, this.inlineW);
+         return true;
+      }
+
+      if (this.currentTab == 8 && this.cosmetics != null && this.cosmetics.drag(GuiScaleManager.toLogical((double)click.x()))) {
+         this.saveOnRelease = true;
+         return true;
+      }
+
+      // Global Settings section sliders
+      if ("optsec".equals(this.draggingSlider) && this.optDragSet != null) {
+         double omx = GuiScaleManager.toLogical((double)click.x());
+         this.optDragSet.accept((omx - this.optDragX) / Math.max(1, this.optDragW));
+         this.saveOnRelease = true;
+         return true;
+      }
+
+      if (GuiAtmosphere.dragSlider(GuiScaleManager.toLogical((double)click.x()))) {
+         this.saveOnRelease = true;
          return true;
       }
 
@@ -4261,7 +5204,7 @@ public class ClickGuiScreen extends Screen {
          int chipsY = searchPillY + 20 + 8;
          int countY = chipsY + 13;
          int chipsRowY = countY + 13;
-         int listStartY = chipsRowY + 22;
+         int listStartY = chipsRowY + Math.max(10, GuiLook.chipHeight) + 4;
          int trackH = this.windowY + this.windowH - 20 - listStartY;
          int maxS = this.maxScrollOffset;
          if (maxS > 0 && trackH > 24) {
@@ -4291,7 +5234,7 @@ public class ClickGuiScreen extends Screen {
                int controlsWidth = width - listWidth - 60;
                int trackX = previewX + 80;
                int trackWidth = controlsWidth - 80 - 50;
-               this.backgroundOpacity = (float)(mx - trackX) / trackWidth;
+               this.backgroundOpacity = 1.0F - (float)(mx - trackX) / trackWidth;
                this.backgroundOpacity = Math.max(0.0F, Math.min(1.0F, this.backgroundOpacity));
                VoidCyanClient.guiBgOpacity = (int)(this.backgroundOpacity * 255.0F);
                this.saveOnRelease = true;
@@ -4352,6 +5295,18 @@ public class ClickGuiScreen extends Screen {
                this.saveOnRelease = true;
                break;
             }
+            case "searchdark": {
+               double norm = Math.max(0.0, Math.min(1.0, (mx - (x + 12)) / 250.0));
+               VoidCyanClient.containerSearchDarkness = 10 + (int)Math.round(norm * 90.0);
+               this.saveOnRelease = true;
+               break;
+            }
+            case "hudfps": {
+               OptimizeManager.hudFpsLimit = hudFpsFromSlider((mx - (x + 12)) / 250.0);
+               com.voidcyan.client.module.HudFrameCache.invalidate();
+               this.saveOnRelease = true;
+               break;
+            }
             case "signdist": {
                int sliderBaseX = x + 12;
                int sliderW = 250;
@@ -4371,8 +5326,16 @@ public class ClickGuiScreen extends Screen {
          this.colorModal.mouseReleased();
          if (!this.colorModal.isOpen()) this.colorModal = null;
       }
+      if (this.custPanel != null) this.custPanel.mouseReleased();
       if (this.inlineSettings != null) this.inlineSettings.releaseInline();
       this.draggingSlider = null;
+      GuiAtmosphere.releaseSlider();
+      if (this.cosmetics != null && this.cosmetics.release()) this.saveOnRelease = true;
+      if (this.pendingGuiScale > 0.0F) {
+         VoidCyanClient.clickGuiScale = this.pendingGuiScale * GuiScaleManager.CLICK_GUI_SCALE_BASE;
+         this.pendingGuiScale = -1.0F;
+         this.saveOnRelease = true;
+      }
       this.isDraggingScrollbar = false;
       // Slider drags used to write the config on every mouse move; persist once when the drag ends instead.
       if (this.saveOnRelease) {
@@ -4385,10 +5348,11 @@ public class ClickGuiScreen extends Screen {
    private boolean handleModulesClick(double mouseX, double mouseY, int x, int y, int width) {
       // Header geometry must mirror renderAnimatedModulesTab exactly.
       int headerY = y - 2;
-      int searchPillW = Math.min(240, width / 3);
-      int searchPillH = 20;
+      int searchPillW = GuiLook.showSearch ? GuiLook.searchW(width) : 0;
+      int searchPillH = Math.max(10, GuiLook.searchHeight);
       int searchPillX = x + width - searchPillW;
       int searchPillY = headerY - 3;
+      int chipH = Math.max(10, GuiLook.chipHeight), chipY = searchPillY + (searchPillH - chipH) / 2;
       int clearX = searchPillX + searchPillW - 14;
       int azW = GuiStyle.chipWidth(this.textRenderer, "A-Z");
       int enW = GuiStyle.chipWidth(this.textRenderer, "Enabled");
@@ -4396,7 +5360,7 @@ public class ClickGuiScreen extends Screen {
       int enX = azX - enW - 6;
 
       // A-Z chip.
-      if (GuiStyle.inRect(mouseX, mouseY, azX, searchPillY, azW, searchPillH)) {
+      if (!this.moduleRightClick && GuiLook.showSortButtons && GuiStyle.inRect(mouseX, mouseY, azX, chipY, azW, chipH)) {
          this.sortAZ = !this.sortAZ;
          this.scrollOffset = 0;
          this.targetScrollOffset = 0;
@@ -4404,7 +5368,7 @@ public class ClickGuiScreen extends Screen {
       }
 
       // Enabled chip.
-      if (GuiStyle.inRect(mouseX, mouseY, enX, searchPillY, enW, searchPillH)) {
+      if (!this.moduleRightClick && GuiLook.showSortButtons && GuiStyle.inRect(mouseX, mouseY, enX, chipY, enW, chipH)) {
          this.filterEnabled = !this.filterEnabled;
          this.scrollOffset = 0;
          this.targetScrollOffset = 0;
@@ -4412,7 +5376,7 @@ public class ClickGuiScreen extends Screen {
       }
 
       // Search pill.
-      if (GuiStyle.inRect(mouseX, mouseY, searchPillX, searchPillY, searchPillW, searchPillH)) {
+      if (!this.moduleRightClick && GuiLook.showSearch && GuiStyle.inRect(mouseX, mouseY, searchPillX, searchPillY, searchPillW, searchPillH)) {
          if (!this.moduleSearchInput.isEmpty()
                && mouseX >= clearX && mouseX <= clearX + 10 && mouseY >= searchPillY + 5 && mouseY <= searchPillY + 15) {
             this.moduleSearchInput = "";
@@ -4436,7 +5400,7 @@ public class ClickGuiScreen extends Screen {
       for (int ci = 0; ci < MODULE_CATEGORIES.length && !GuiStyle.square(); ci++) {
          String cat = MODULE_CATEGORIES[ci];
          int cw = GuiStyle.chipWidth(this.textRenderer, cat);
-         if (GuiStyle.inRect(mouseX, mouseY, chipCursor, chipsRowY, cw, 16)) {
+         if (!this.moduleRightClick && GuiStyle.inRect(mouseX, mouseY, chipCursor, chipsRowY, cw, Math.max(10, GuiLook.chipHeight))) {
             this.selectedModuleCategory = this.selectedModuleCategory.equals(cat) ? "All" : cat;
             this.scrollOffset = 0;
             this.targetScrollOffset = 0;
@@ -4447,7 +5411,7 @@ public class ClickGuiScreen extends Screen {
       }
 
       // Module cards.
-      int listStartY = chipsRowY + 22;
+      int listStartY = chipsRowY + Math.max(10, GuiLook.chipHeight) + 4;
       int cardGap = GuiStyle.square() ? 6 : 8;
       int cardH = this.moduleCardH;
       int cardW = this.moduleCardW;
@@ -4457,11 +5421,15 @@ public class ClickGuiScreen extends Screen {
          int cX = (int)module.currentX;
          int cY = (int)module.currentY;
          if (mouseX >= cX && mouseX <= cX + cardW && mouseY >= cY && mouseY <= cY + cardH) {
+            if (this.moduleRightClick) {
+               if (module.openSettings != null) this.openModuleSettings(module, cX, cY, cardW, cardH);
+               return true;
+            }
             // Reset pill.
             if (module.resetHudPosition != null) {
                int rW = 42;
                int rH = 16;
-               int rX = cX + cardW - rW - (GuiStyle.cool() ? 66 : GuiStyle.square() ? 70 : 154);
+               int rX = cX + cardW - rW - resetOffset();
                int rY = cY + (cardH - rH) / 2;
                if (GuiStyle.inRect(mouseX, mouseY, rX, rY, rW, rH)) {
                   module.resetHudPosition.run();
@@ -4470,10 +5438,11 @@ public class ClickGuiScreen extends Screen {
             }
 
             // Toggle switch region: only clicking the switch itself toggles.
-            int tglX = cX + cardW - 58;
-            int tglY = cY + (cardH - 16) / 2;
+            int tglW = Math.round(40 * GuiLook.toggleWK()), tglH = Math.max(16, Math.round(16 * GuiLook.toggleHK()));
+            int tglX = cX + cardW - 18 - tglW;
+            int tglY = cY + (cardH - tglH) / 2;
             boolean chevHit = GuiStyle.square() && module.openSettings != null && mouseX >= cX + cardW - 18;
-            if (!chevHit && GuiStyle.inRect(mouseX, mouseY, tglX, tglY, 40, 16)) {
+            if (!chevHit && GuiStyle.inRect(mouseX, mouseY, tglX, tglY, tglW, tglH)) {
                if (VoidCyanClient.isSafeModeBlocked(module.name) && !module.enabled) {
                   VoidCyanClient.showSafeModeBlockedNotification(module.name);
                   return true;
@@ -4481,6 +5450,7 @@ public class ClickGuiScreen extends Screen {
 
                module.toggle.run();
                module.enabled = !module.enabled;
+               com.voidcyan.client.module.IslandHud.moduleToggled(module.name, module.enabled);
                VoidCyanClient.markConfigDirty();
                return true;
             }
@@ -4495,6 +5465,7 @@ public class ClickGuiScreen extends Screen {
                } else {
                   module.toggle.run();
                   module.enabled = !module.enabled;
+                  com.voidcyan.client.module.IslandHud.moduleToggled(module.name, module.enabled);
                   VoidCyanClient.markConfigDirty();
                }
             }
@@ -4601,6 +5572,14 @@ public class ClickGuiScreen extends Screen {
                   this.client.setScreen(new BackgroundEditorScreen(this, selectedScreenshot.file));
                   return true;
                } else if (mouseX >= previewX && mouseX <= previewX + previewWidth / 2 - 3 && mouseY >= deleteButtonY && mouseY <= deleteButtonY + buttonHeight) {
+                  long nowMs = System.currentTimeMillis();
+                  if (this.deleteArmedFile != selectedScreenshot.file || nowMs - this.deleteArmedAt > 3000L) {
+                     this.deleteArmedFile = selectedScreenshot.file;
+                     this.deleteArmedAt = nowMs;
+                     VoidCyanClient.activeNotifications.add(new Notification("Click Delete again to permanently delete", 3000L));
+                     return true;
+                  }
+                  this.deleteArmedFile = null;
                   if (selectedScreenshot.file.delete()) {
                      this.screenshots.remove(selectedScreenshot);
                      this.screenshotSearchInput = "";
@@ -4719,7 +5698,7 @@ public class ClickGuiScreen extends Screen {
             int trackWidth = previewWidth - 80 - 50;
             if (mouseY >= controlsY && mouseY <= controlsY + 25 && mouseX >= trackX && mouseX <= trackX + trackWidth) {
                this.draggingSlider = "opacity";
-               this.backgroundOpacity = (float)(mouseX - trackX) / trackWidth;
+               this.backgroundOpacity = 1.0F - (float)(mouseX - trackX) / trackWidth;
                this.backgroundOpacity = Math.max(0.0F, Math.min(1.0F, this.backgroundOpacity));
                VoidCyanClient.guiBgOpacity = (int)(this.backgroundOpacity * 255.0F);
                VoidCyanClient.saveConfig();
@@ -4742,151 +5721,6 @@ public class ClickGuiScreen extends Screen {
          return false;
       }
    }
-
-   private boolean handleGlobalClick(double mouseX, double mouseY, int x, int y, int width) {
-      int cardY = y + 40 - this.scrollOffset;
-
-      // 1. RGB Mode toggle
-      int btn1X = x + 12;
-      int btn1Y = cardY + 26;
-      int btn1W = 95;
-      int btn1H = 16;
-      if (mouseX >= btn1X && mouseX <= btn1X + btn1W && mouseY >= btn1Y && mouseY <= btn1Y + btn1H) {
-         VoidCyanClient.rgbChromaEnabled = !VoidCyanClient.rgbChromaEnabled;
-         VoidCyanClient.saveConfig();
-         this.updateThemeColors();
-         return true;
-      }
-
-      // 2. Theme Selector
-      int btn2X = x + 115;
-      int btn2Y = cardY + 26;
-      int btn2W = 145;
-      int btn2H = 16;
-      if (mouseX >= btn2X && mouseX <= btn2X + btn2W && mouseY >= btn2Y && mouseY <= btn2Y + btn2H) {
-         int currentIdx = 0;
-         for (int ti = 0; ti < VoidCyanClient.THEMES.length; ti++) {
-            if (VoidCyanClient.THEMES[ti].equalsIgnoreCase(VoidCyanClient.colorTheme)) {
-               currentIdx = ti;
-               break;
-            }
-         }
-         if (mouseX < btn2X + 25) {
-            currentIdx = (currentIdx - 1 + VoidCyanClient.THEMES.length) % VoidCyanClient.THEMES.length;
-         } else {
-            currentIdx = (currentIdx + 1) % VoidCyanClient.THEMES.length;
-         }
-         VoidCyanClient.applyTheme(VoidCyanClient.THEMES[currentIdx]);
-         this.colorPickerR = VoidCyanClient.primaryColorR;
-         this.colorPickerG = VoidCyanClient.primaryColorG;
-         this.colorPickerB = VoidCyanClient.primaryColorB;
-         this.updateThemeColors();
-         return true;
-      }
-
-      // 3. RGB Speed Slider
-      int speedY = cardY + 46;
-      int speedTrackX = x + 95;
-      int speedTrackW = 165;
-      if (mouseX >= speedTrackX && mouseX <= speedTrackX + speedTrackW && mouseY >= speedY && mouseY <= speedY + 14) {
-         this.draggingSlider = "rgbspeed";
-         float r = Math.max(0.0F, Math.min(1.0F, (float)(mouseX - speedTrackX) / speedTrackW));
-         VoidCyanClient.rgbSpeed = 1 + Math.round(r * 9.0F);
-         VoidCyanClient.saveConfig();
-         return true;
-      }
-
-      int sliderY = cardY + 68;
-      // Color picker area: big swatch opens the modal; quick preset chips apply instantly.
-      int pickerY = cardY + 68;
-      int pickerW = width - 24;
-      int pickerH = 60;
-      int leftHalfW = pickerW / 2 - 4;
-      if (mouseX >= x + 12 && mouseX <= x + 12 + leftHalfW && mouseY >= pickerY && mouseY <= pickerY + pickerH) {
-         this.openThemePicker();
-         return true;
-      }
-
-      int half2Xc = x + 12 + pickerW / 2 + 4;
-      int half2Wc = pickerW - pickerW / 2 - 4;
-      int psW = (half2Wc - 5 * 6) / 6;
-      boolean onPreset = false;
-      if (mouseX >= half2Xc && mouseX <= half2Xc + half2Wc && mouseY >= pickerY && mouseY <= pickerY + pickerH) {
-         int pi = (int)((mouseX - half2Xc) / (psW + 6));
-         if (pi >= 0 && pi < 6) {
-            int pc = ColorPickerModal.PRESETS[pi] & 0x00FFFFFF;
-            this.colorPickerR = pc >> 16 & 0xFF;
-            this.colorPickerG = pc >> 8 & 0xFF;
-            this.colorPickerB = pc & 0xFF;
-            VoidCyanClient.colorTheme = "Custom";
-            VoidCyanClient.primaryColorR = this.colorPickerR;
-            VoidCyanClient.primaryColorG = this.colorPickerG;
-            VoidCyanClient.primaryColorB = this.colorPickerB;
-            this.updateThemeColors();
-            VoidCyanClient.saveConfig();
-            onPreset = true;
-            return true;
-         }
-      }
-
-      {
-         int moduleCardY = cardY + 165;
-               if (mouseX >= x + 12 && mouseX <= x + 262 && mouseY >= moduleCardY + 85 && mouseY <= moduleCardY + 101) {
-                  VoidCyanClient.guiType = (VoidCyanClient.guiType + 1) % 3;
-                  VoidCyanClient.saveConfig();
-                  if (this.client != null) {
-                     VoidCyanClient.openMainGui(this.client, null);
-                  }
-
-                  return true;
-               } else {
-                  // Edit GUI Key button (row at moduleCardY + 107)
-                  int kbw2 = Math.max(70, this.textRenderer.getWidth(this.getKeyDisplayName(VoidCyanClient.editGuiKey)) + 16);
-                  int kbx2 = x + 12 + 250 - kbw2;
-                  if (mouseX >= kbx2 && mouseX <= kbx2 + kbw2 && mouseY >= moduleCardY + 107 && mouseY <= moduleCardY + 123) {
-                     this.listeningForEditGuiKey = !this.listeningForEditGuiKey;
-                     return true;
-                  } else {
-                  int toggleCardY = moduleCardY + 125;
-                  if (mouseX >= x + 12 && mouseX <= x + width - 12 && mouseY >= toggleCardY + 40 && mouseY <= toggleCardY + 60) {
-                     this.client.setScreen(new OverlaysSettingsScreen(this));
-                     return true;
-                  } else if (mouseX >= x + 12 && mouseX <= x + width - 12 && mouseY >= toggleCardY + 65 && mouseY <= toggleCardY + 85) {
-                     this.client.setScreen(new ParticlesSettingsScreen(this));
-                     return true;
-                  } else if (mouseX >= x + 12 && mouseX <= x + width - 12 && mouseY >= toggleCardY + 90 && mouseY <= toggleCardY + 110) {
-                     this.client.setScreen(new VisualSettingsScreen(this));
-                     return true;
-                  } else {
-                     int animSliderY = moduleCardY + 35;
-                     if (mouseX >= x + 12 && mouseX <= x + 12 + 250 && mouseY >= animSliderY && mouseY <= animSliderY + 15) {
-                        this.draggingSlider = "anim";
-                        double norm = (mouseX - x - 12.0) / 250.0;
-                        norm = Math.max(0.0, Math.min(1.0, norm));
-                        VoidCyanClient.guiAnimationDurationMs = (int)(norm * 2000.0);
-                        VoidCyanClient.saveConfig();
-                        return true;
-                     } else {
-                        int scaleSliderY = moduleCardY + 60;
-                        if (mouseX >= x + 12 && mouseX <= x + 12 + 250 && mouseY >= scaleSliderY && mouseY <= scaleSliderY + 15) {
-                           this.draggingSlider = "scale";
-                           double norm = (mouseX - x - 12.0) / 250.0;
-                           norm = Math.max(0.0, Math.min(1.0, norm));
-                           float newScale = 0.5F + (float)norm * 1.5F;
-                           newScale = Math.round(newScale * 10.0F) / 10.0F;
-                           VoidCyanClient.clickGuiScale = newScale * GuiScaleManager.CLICK_GUI_SCALE_BASE;
-                           VoidCyanClient.saveConfig();
-                           return true;                     } else {
-                        return this.handleOptimizeClick(mouseX, mouseY, x, width, cardY)
-                           || this.handleCritEffectsClick(mouseX, mouseY, x, width, cardY)
-                           || this.handleSafeModeClick(mouseX, mouseY, x, width, cardY);
-                     }
-              }
-                      }
-                   }
-                }
-             }
-    }
 
    private void openThemePicker() {
       int argb = 0xFF000000 | this.colorPickerR << 16 | this.colorPickerG << 8 | this.colorPickerB;
@@ -4911,110 +5745,1461 @@ public class ClickGuiScreen extends Screen {
       );
    }
 
-      private boolean handleCritEffectsClick(double mouseX, double mouseY, int x, int width, int cardY) {
-         int cardW = width - 20;
-         int critY = cardY + 420 + 176;
-         int toggleX = x + cardW - 58;
-         if (GuiStyle.inRect(mouseX, mouseY, toggleX, critY + 12, 40, 16)) {
-            CritEffectsManager.enabled = !CritEffectsManager.enabled;
-            VoidCyanClient.saveConfig();
-            return true;
-         }
+   /** Sidebar / page icon for a tab (the Optimize tab has its own bolt icon). */
+   private static int tabIconIndex(int tab) {
+      return tab == 8 ? VcIcons.SHIRT : tab == 7 ? VcIcons.WINDOW : tab;
+   }
 
-         int btnW = 110;
-         int btnX = x + cardW - 12 - btnW;
-         if (GuiStyle.inRect(mouseX, mouseY, btnX, critY + 38, btnW, 16)) {
-            CritEffectsManager.reload();
-            File dir = CritEffectsManager.getEffectsDir();
-            if (!dir.exists()) dir.mkdirs();
-            try {
-               Util.getOperatingSystem().open(dir);
-            } catch (Exception ignored) {
-            }
-            return true;
-         }
+   // ---- Optimize tab: collapsible sections (open like the Cool GUI's module dropdowns) ----
 
-         return false;
+   private interface OptRow {
+   }
+
+   private record OptToggle(String name, String desc, java.util.function.BooleanSupplier get, Runnable flip) implements OptRow {
+   }
+
+   private record OptSlider(String name, Supplier<String> value, java.util.function.DoubleSupplier ratio, java.util.function.DoubleConsumer set) implements OptRow {
+   }
+
+   private record OptButton(String name, String desc, String label, Runnable action) implements OptRow {
+   }
+
+   private record OptMemory() implements OptRow {
+   }
+
+   /** "‹ value ›" picker: the left half steps back, the rest steps forward. */
+   private record OptCycle(String name, String desc, Supplier<String> value, Runnable prev, Runnable next) implements OptRow {
+   }
+
+   @FunctionalInterface
+   private interface OptDraw {
+      void draw(DrawContext context, int x, int y, int w, int mouseX, int mouseY, int a, boolean interactive);
+   }
+
+   /** Row that draws itself (and records its own click areas) for things that don't fit a toggle or slider. */
+   private record OptCustom(java.util.function.IntSupplier height, OptDraw draw) implements OptRow {
+   }
+
+   private record OptSection(String title, String tag, String desc, int icon, List<OptRow> rows) {
+   }
+
+   private record OptHit(int x, int y, int w, int h, Runnable action, boolean anyButton) {
+      OptHit(int x, int y, int w, int h, Runnable action) {
+         this(x, y, w, h, action, false);
       }
+   }
 
-   private boolean handleOptimizeClick(double mouseX, double mouseY, int x, int width, int cardY) {
-      int cardW = width - 20;
-      int optY = cardY + 420;
-      int toggleX = x + cardW - 58;
-      int[] rows = new int[]{35, 57, 79, 101};
+   private record OptSliderHit(int x, int y, int w, java.util.function.DoubleConsumer set) {
+   }
 
-      for (int i = 0; i < rows.length; i++) {
-         if (GuiStyle.inRect(mouseX, mouseY, toggleX, optY + rows[i], 40, 16)) {
-            if (i == 0) {
-               OptimizeManager.optimizeItems = !OptimizeManager.optimizeItems;
-            } else if (i == 1) {
-               OptimizeManager.optimizeChests = !OptimizeManager.optimizeChests;
-            } else if (i == 2) {
-               OptimizeManager.optimizeSigns = !OptimizeManager.optimizeSigns;
-            } else {
-               OptimizeManager.optimizePlayers = !OptimizeManager.optimizePlayers;
+   private List<OptSection> optSections;
+   // Open state per section title, so every page keeps its own dropdowns.
+   private final java.util.Map<String, Boolean> secOpen = new java.util.HashMap<>();
+   private final java.util.Map<String, Float> secAnim = new java.util.HashMap<>();
+   private double optClickX, optClickY;
+   private int optClickButton;
+   private float pendingGuiScale = -1.0F;
+   private int optClipTop, optClipBottom;
+   private int optSectionHitStart;
+   private final List<OptHit> optHits = new ArrayList<>();
+   private final List<OptSliderHit> optSliderHits = new ArrayList<>();
+   private java.util.function.DoubleConsumer optDragSet;
+   private int optDragX;
+   private int optDragW;
+   private int optContentH = 0;
+   private String optStatus = "";
+   private long optStatusAt = 0L;
+   private long benchConfirmAt = 0L;
+
+   /** Slider 0..1 -> value in `step`s up to `max`; below `min` means Off (0). */
+   private static List<OptRow> concat(List<OptRow> a, List<OptRow> b) {
+      List<OptRow> out = new ArrayList<>(a);
+      out.addAll(b);
+      return out;
+   }
+
+   private static int stepSlider(double norm, int step, int max, int min) {
+      int v = (int)Math.round(Math.max(0.0, Math.min(1.0, norm)) * (max / (double)step)) * step;
+      return v < min ? 0 : v;
+   }
+
+   private static OptToggle optOld(int i) {
+      return new OptToggle(OPT_TITLES[i], OPT_DESCS[i], () -> optValue(i), () -> optToggle(i));
+   }
+
+   private static String offOr(int v, String unit) {
+      return v <= 0 ? "Off" : v + unit;
+   }
+
+   private List<OptSection> optSections() {
+      if (this.optSections != null) return this.optSections;
+      List<OptSection> s = new ArrayList<>();
+      s.add(new OptSection("Benchmark", "TEST", "A flythrough like in games: your FPS, slowest scene, what to change", VcIcons.CHART, List.of(
+         new OptButton("Run Benchmark", "10 scenes in a test world, about 1.5 min", "Run", () -> {
+            long now = System.currentTimeMillis();
+            if (this.client.world != null && now - this.benchConfirmAt > 5000L) {
+               // Leaving a server is a big step: one more click to be sure
+               this.benchConfirmAt = now;
+               this.optStatus = "Click Run again: leaves this world for about a minute and a half, then one click brings you back";
+               this.optStatusAt = now;
+               return;
             }
-
+            this.benchConfirmAt = 0L;
+            this.client.setScreen(null);
+            com.voidcyan.client.module.Benchmark.start();
+         }),
+         new OptButton("Unoptimized vs Optimized", "Runs it twice and shows the gain, about 4 min", "Compare", () -> {
+            long now = System.currentTimeMillis();
+            if (this.client.world != null && now - this.benchConfirmAt > 5000L) {
+               this.benchConfirmAt = now;
+               this.optStatus = "Click Compare again: leaves this world for about four minutes, then one click brings you back";
+               this.optStatusAt = now;
+               return;
+            }
+            this.benchConfirmAt = 0L;
+            this.client.setScreen(null);
+            com.voidcyan.client.module.Benchmark.startCompare();
+         }),
+         new OptButton("Optimized Preset", "Turns on the recommended FPS settings (players and TNT stay visible)", "Apply", () -> {
+            OptimizeManager.applyOptimized();
             VoidCyanClient.saveConfig();
+            this.optStatus = "Optimized preset applied";
+            this.optStatusAt = System.currentTimeMillis();
+         }),
+         new OptButton("Max FPS Preset", "Optimized plus an 8 chunk view cap, tighter distances, adaptive quality", "Apply", () -> {
+            OptimizeManager.applyMaxFps();
+            VoidCyanClient.saveConfig();
+            this.optStatus = "Max FPS preset applied: view distance capped at " + OptimizeManager.renderDistanceCap + " chunks";
+            this.optStatusAt = System.currentTimeMillis();
+         }),
+         new OptButton("Video Boost", "Cheap vanilla video settings: fast leaves, no smooth lighting, no VSync", "Apply", () -> {
+            this.optStatus = com.voidcyan.client.OptimizeVideo.apply() ? "Video boost applied. Restore Video puts your settings back" : "Video boost needs the game running";
+            this.optStatusAt = System.currentTimeMillis();
+            VoidCyanClient.saveConfig();
+         }),
+         new OptButton("Restore Video", "Puts back the video settings from before the boost", "Restore", () -> {
+            this.optStatus = com.voidcyan.client.OptimizeVideo.restore() ? "Video settings restored" : "Nothing to restore";
+            this.optStatusAt = System.currentTimeMillis();
+            VoidCyanClient.saveConfig();
+         }),
+         new OptButton("Results", "Your runs, slowest scenes and tips", "Open", () -> this.client.setScreen(new BenchmarkScreen(this)))
+      )));
+      s.add(new OptSection("Frame Rate", "CPU + GPU", "View distance, adaptive quality and FPS caps", VcIcons.GAUGE, List.of(
+         new OptSlider("View Distance Cap", () -> offOr(OptimizeManager.renderDistanceCap, " chunks (overrides video settings)"), () -> OptimizeManager.renderDistanceCap / 32.0,
+            v -> OptimizeManager.renderDistanceCap = stepSlider(v, 2, 32, 2)),
+         new OptSlider("Adaptive Quality", () -> OptimizeManager.adaptiveTargetFps <= 0 ? "Off" : "Hold " + OptimizeManager.adaptiveTargetFps + " FPS (now "
+               + Math.round(OptimizeManager.adaptiveScale * 100.0F) + "% detail)", () -> OptimizeManager.adaptiveTargetFps / 240.0,
+            v -> OptimizeManager.adaptiveTargetFps = stepSlider(v, 10, 240, 30)),
+         new OptSlider("HUD FPS Limit", () -> offOr(OptimizeManager.hudFpsLimit, " FPS"), () -> hudFpsToSlider(OptimizeManager.hudFpsLimit), v -> {
+            OptimizeManager.hudFpsLimit = hudFpsFromSlider(v);
+            com.voidcyan.client.module.HudFrameCache.invalidate();
+         }),
+         new OptSlider("Unfocused FPS", () -> offOr(OptimizeManager.unfocusedFps, " FPS when tabbed out"), () -> OptimizeManager.unfocusedFps / 60.0,
+            v -> OptimizeManager.unfocusedFps = stepSlider(v, 5, 60, 5)),
+         new OptSlider("AFK FPS", () -> offOr(OptimizeManager.afkFps, " FPS after 30s without input"), () -> OptimizeManager.afkFps / 60.0,
+            v -> OptimizeManager.afkFps = stepSlider(v, 5, 60, 5))
+      )));
+      s.add(new OptSection("Entities", "CPU + GPU", "Skip entities you can't see or don't need", VcIcons.PEOPLE, List.of(
+         optOld(3), new OptToggle("Cull Hidden Mobs", "Mobs and animals behind walls", () -> OptimizeManager.cullHiddenMobs, () -> OptimizeManager.cullHiddenMobs = !OptimizeManager.cullHiddenMobs),
+         new OptToggle("Cull Hidden Entities", "Armor stands, boats, frames, arrows behind walls", () -> OptimizeManager.cullHiddenEntities, () -> OptimizeManager.cullHiddenEntities = !OptimizeManager.cullHiddenEntities),
+         optOld(0),
+         new OptSlider("Entity Distance", () -> offOr(OptimizeManager.entityDistance, " blocks (players always shown)"), () -> OptimizeManager.entityDistance / 256.0,
+            v -> OptimizeManager.entityDistance = stepSlider(v, 8, 256, 16)),
+         new OptSlider("Name Tag Distance", () -> OptimizeManager.nameTagDistance <= 0 ? "Vanilla" : OptimizeManager.nameTagDistance + " blocks", () -> OptimizeManager.nameTagDistance / 64.0,
+            v -> OptimizeManager.nameTagDistance = stepSlider(v, 4, 64, 8)),
+         optOld(12), optOld(11), optOld(7), optOld(8), optOld(9), optOld(10)
+      )));
+      List<OptRow> blocks = new ArrayList<>();
+      if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("obe")) {
+         // OBE bakes chests / signs / beds into the chunk mesh, so they never reach the block entity renderer we cull.
+         blocks.add(new OptCustom(() -> 34, (c, x, y, w, mx, my, a, interactive) -> {
+            GuiStyle.roundedRect(c, x + 6, y + 3, w - 12, 28, 6, (int)(a * 0.22F) << 24 | 0xF0C040);
+            GuiStyle.text(c, this.textRenderer, "!", x + 13, y + 13, a << 24 | 0xF0C040);
+            c.getMatrices().pushMatrix();
+            c.getMatrices().translate(x + 22, y + 8);
+            c.getMatrices().scale(0.75F, 0.75F);
+            GuiStyle.text(c, this.textRenderer, this.textRenderer.trimToWidth("Optimized Block Entities is installed: it draws chests and signs as terrain,", (int)((w - 34) / 0.75F)), 0, 0, a << 24 | 0xFFFFFF);
+            GuiStyle.text(c, this.textRenderer, this.textRenderer.trimToWidth("so Optimize Chests / Block Entity Distance can't hide them (they're already cheap).", (int)((w - 34) / 0.75F)), 0, 11, (int)(a * 0.7F) << 24 | 0xFFFFFF);
+            c.getMatrices().popMatrix();
+         }));
+      }
+      blocks.addAll(List.of(optOld(1), optOld(6), optOld(5), optOld(2)));
+      s.add(new OptSection("Blocks", "GPU", "Chests, signs and other block entities", VcIcons.CUBE_AXES, concat(blocks, List.of(
+         new OptSlider("Sign Text Distance", () -> OptimizeManager.signTextDistance + " blocks", () -> (OptimizeManager.signTextDistance - 1) / 127.0,
+            v -> OptimizeManager.signTextDistance = 1 + (int)Math.round(Math.max(0.0, Math.min(1.0, v)) * 127.0)),
+         new OptSlider("Block Entity Distance", () -> OptimizeManager.blockEntityDistance <= 0 ? "Vanilla (64)" : OptimizeManager.blockEntityDistance + " blocks",
+            () -> OptimizeManager.blockEntityDistance / 64.0, v -> OptimizeManager.blockEntityDistance = stepSlider(v, 4, 64, 8)),
+         new OptToggle("Cull Hidden Block Entities", "Signs, heads, shulkers, beds behind walls", () -> OptimizeManager.cullHiddenBlockEntities, () -> {
+            OptimizeManager.cullHiddenBlockEntities = !OptimizeManager.cullHiddenBlockEntities;
             OptimizeManager.clearCache();
-            return true;
+         }),
+         optOld(14)
+      ))));
+      s.add(new OptSection("Particles & Sky", "GPU", "Particles, weather, clouds, animated textures", VcIcons.CLOUDS, List.of(
+         new OptSlider("Particle Limit", () -> offOr(OptimizeManager.particleCapPerTick, " new per tick"), () -> OptimizeManager.particleCapPerTick / 500.0,
+            v -> OptimizeManager.particleCapPerTick = stepSlider(v, 20, 500, 20)),
+         new OptSlider("Particle Distance", () -> offOr(OptimizeManager.particleDistance, " blocks"), () -> OptimizeManager.particleDistance / 64.0,
+            v -> OptimizeManager.particleDistance = stepSlider(v, 4, 64, 8)),
+         new OptToggle("Hide Block Particles", "No block breaking / mining particles", () -> OptimizeManager.hideBlockParticles, () -> OptimizeManager.hideBlockParticles = !OptimizeManager.hideBlockParticles),
+         new OptToggle("Hide Explosion Particles", "No explosion smoke or debris", () -> OptimizeManager.hideExplosionParticles, () -> OptimizeManager.hideExplosionParticles = !OptimizeManager.hideExplosionParticles),
+         new OptToggle("Hide Weather", "No rain or snow, no rain sounds", () -> OptimizeManager.hideWeather, () -> OptimizeManager.hideWeather = !OptimizeManager.hideWeather),
+         new OptToggle("Hide Clouds", "Clouds off without changing video settings", () -> OptimizeManager.hideClouds, () -> OptimizeManager.hideClouds = !OptimizeManager.hideClouds),
+         new OptToggle("Freeze Texture Animations", "Water, lava, fire stop animating", () -> OptimizeManager.freezeTextureAnimations, () -> OptimizeManager.freezeTextureAnimations = !OptimizeManager.freezeTextureAnimations)
+      )));
+      s.add(new OptSection("Memory", "RAM", "See and free memory", VcIcons.CHIP, List.of(
+         new OptMemory(),
+         new OptButton("Free Memory", "Runs the garbage collector now", "Free", () -> {
+            long freed = OptimizeManager.freeMemory();
+            this.optStatus = "Freed " + freed + " MB";
+            this.optStatusAt = System.currentTimeMillis();
+         }),
+         new OptToggle("Clean On Leave", "Free memory when you leave a server", () -> OptimizeManager.cleanOnLeave, () -> OptimizeManager.cleanOnLeave = !OptimizeManager.cleanOnLeave),
+         optOld(13)
+      )));
+      s.add(new OptSection("Sound", "CPU", "Fewer sounds when something spams them", VcIcons.SPEAKER, List.of(optOld(4))));
+      this.optSections = s;
+      return s;
+   }
+
+   private static int optRowH(OptRow r) {
+      if (r instanceof OptCustom c) return c.height().getAsInt();
+      if (r instanceof OptSlider) return 32;
+      if (r instanceof OptMemory) return 34;
+      if (r instanceof OptButton) return 26;
+      return 24;
+   }
+
+   // ---- Global Settings: sub-tabs on top, each a list of dropdown sections ----
+
+   private static final String[] GLOBAL_TABS = {"Theme", "Animations & Looks", "Display", "Performance", "Customizability"};
+   private static final int[] GLOBAL_TAB_ICONS = {VcIcons.BRUSH, VcIcons.BOUNCE, VcIcons.MONITOR, VcIcons.GAUGE, VcIcons.SHIRT};
+   private int globalSubTab = 0;
+   private long globalSubSwitchedAt = 0L;
+   private float globalPillX = -1.0F;
+   private float globalPillW = 0.0F;
+   @SuppressWarnings("unchecked")
+   private final List<OptSection>[] globalSecs = new List[GLOBAL_TABS.length];
+
+   private void renderAnimatedGlobalSettingsTab(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
+      this.drawGlowText(context, "Global Settings", x, y, this.primaryColor, alpha);
+      this.optHits.clear();
+      this.optSliderHits.clear();
+      int a = (int)(alpha * 255.0F);
+      int primary = this.primaryColor & 0xFFFFFF;
+
+      // Sub-tab bar right under the title; the highlight slides between tabs.
+      int barY = y + 16;
+      int barH = 20;
+      int[] tabX = new int[GLOBAL_TABS.length];
+      int[] tabW = new int[GLOBAL_TABS.length];
+      int textSum = 0;
+      for (String t : GLOBAL_TABS) textSum += this.textRenderer.getWidth(t);
+      int tabPad = Math.max(10, Math.min(30, (width - 6 - textSum - 4 * (GLOBAL_TABS.length - 1)) / GLOBAL_TABS.length));
+      boolean tabIcons = tabPad >= 24;
+      int bx = x;
+      for (int i = 0; i < GLOBAL_TABS.length; i++) {
+         tabX[i] = bx;
+         tabW[i] = this.textRenderer.getWidth(GLOBAL_TABS[i]) + tabPad;
+         bx += tabW[i] + 4;
+      }
+      int barW = bx - 4 - x;
+      GuiStyle.roundedRect(context, x - 3, barY - 3, barW + 6, barH + 6, 9, (int)(a * 0.5F) << 24 | GuiStyle.pal(0x0E0B14));
+      GuiStyle.roundedOutline(context, x - 3, barY - 3, barW + 6, barH + 6, 9, (int)(a * 0.22F) << 24 | primary);
+      // frameScale is elapsed ms / 16.667, so this settles in ~150 ms at any FPS.
+      float k = 1.0F - (float)Math.exp(-0.018F * this.frameScale * 16.667F);
+      if (this.globalPillX < 0.0F) {
+         this.globalPillX = tabX[this.globalSubTab];
+         this.globalPillW = tabW[this.globalSubTab];
+      }
+      this.globalPillX += (tabX[this.globalSubTab] - this.globalPillX) * k;
+      this.globalPillW += (tabW[this.globalSubTab] - this.globalPillW) * k;
+      GuiStyle.roundedRect(context, Math.round(this.globalPillX), barY, Math.round(this.globalPillW), barH, 7, (int)(a * 0.85F) << 24 | primary);
+      for (int i = 0; i < GLOBAL_TABS.length; i++) {
+         boolean sel = i == this.globalSubTab;
+         boolean hov = !sel && GuiStyle.inRect(mouseX, mouseY, tabX[i], barY, tabW[i], barH);
+         if (hov) GuiStyle.roundedRect(context, tabX[i], barY, tabW[i], barH, 7, (int)(a * 0.1F) << 24 | 0xFFFFFF);
+         int col = sel ? a << 24 | 0xFFFFFF : (int)(a * (hov ? 0.95F : 0.6F)) << 24 | 0xFFFFFF;
+         if (tabIcons) {
+            GuiStyle.sidebarIcon(context, GLOBAL_TAB_ICONS[i], tabX[i] + 8, barY + 5, 10, col);
+            GuiStyle.text(context, this.textRenderer, GLOBAL_TABS[i], tabX[i] + 22, barY + 6, col);
+         } else {
+            GuiStyle.textCentered(context, this.textRenderer, GLOBAL_TABS[i], tabX[i] + tabW[i] / 2, barY + 6, col);
+         }
+         final int idx = i;
+         this.optHits.add(new OptHit(tabX[i], barY, tabW[i], barH, () -> {
+            if (this.globalSubTab != idx) {
+               this.globalSubTab = idx;
+               this.globalSubSwitchedAt = System.currentTimeMillis();
+               this.scrollOffset = 0;
+               this.targetScrollOffset = 0;
+               GuiTypeDropdown.close();
+            }
+         }));
+      }
+
+      // Sections, sliding up and fading in when the sub-tab changes.
+      float in = this.easeOutCubic(Math.min(1.0F, (System.currentTimeMillis() - this.globalSubSwitchedAt) / 220.0F));
+      int top = barY + barH + 6;
+      int bottom = this.windowY + this.windowH - 14;
+      context.enableScissor(x - 8, top, x + width + 8, bottom);
+      int start = top + 6 + Math.round((1.0F - in) * 12.0F) - this.scrollOffset;
+      int end = this.renderSections(context, mouseX, mouseY, x, start, width - 20, alpha * (0.15F + 0.85F * in), top, bottom, this.globalSections(this.globalSubTab));
+      this.optContentH = end + this.scrollOffset - y;
+      context.disableScissor();
+   }
+
+   private List<OptSection> globalSections(int page) {
+      if (this.globalSecs[page] != null) return this.globalSecs[page];
+      List<OptSection> s = new ArrayList<>();
+      switch (page) {
+         case 0 -> {
+            s.add(new OptSection("Theme & Colors", "LOOK", "Client color, presets and RGB mode", VcIcons.BRUSH, List.of(
+               new OptCycle("Theme", "Built-in color themes", () -> VoidCyanClient.colorTheme, () -> this.stepTheme(-1), () -> this.stepTheme(1)),
+               new OptCustom(() -> 70, this::drawThemeSwatches),
+               new OptToggle("RGB Mode", "Theme color cycles through the rainbow", () -> VoidCyanClient.rgbChromaEnabled, () -> {
+                  VoidCyanClient.rgbChromaEnabled = !VoidCyanClient.rgbChromaEnabled;
+                  this.updateThemeColors();
+               }),
+               new OptSlider("RGB Speed", () -> String.valueOf(VoidCyanClient.rgbSpeed), () -> (VoidCyanClient.rgbSpeed - 1) / 9.0,
+                  v -> VoidCyanClient.rgbSpeed = 1 + (int)Math.round(Math.max(0.0, Math.min(1.0, v)) * 9.0))
+            )));
+            s.add(new OptSection("Safe Mode", "SAFE", "For servers that don't allow info mods", VcIcons.SHIELD, List.of(
+               new OptToggle("Safe Mode", "Locks Health Indicators, Name Tag Items and Target HUD off", () -> VoidCyanClient.safeModeEnabled,
+                  () -> this.setSafeMode(!VoidCyanClient.safeModeEnabled))
+            )));
+         }
+         case 1 -> {
+            s.add(new OptSection("GUI", "LOOK", "Which GUI opens, its size and keys", VcIcons.WINDOW, List.of(
+               new OptCustom(() -> 26, this::drawGuiTypeRow),
+               new OptSlider("Click GUI Scale", () -> String.format("%.1fx", this.pendingGuiScale > 0.0F ? this.pendingGuiScale : VoidCyanClient.clickGuiScale / GuiScaleManager.CLICK_GUI_SCALE_BASE),
+                  () -> ((this.pendingGuiScale > 0.0F ? this.pendingGuiScale : VoidCyanClient.clickGuiScale / GuiScaleManager.CLICK_GUI_SCALE_BASE) - 0.5) / 1.5,
+                  // Applied when the mouse is released: changing the scale mid-drag moves the slider under the cursor.
+                  v -> this.pendingGuiScale = Math.round((0.5F + (float)Math.max(0.0, Math.min(1.0, v)) * 1.5F) * 10.0F) / 10.0F),
+               new OptCustom(() -> 26, this::drawEditKeyRow)
+            )));
+            s.add(new OptSection("Animations", "MOTION", "How fast the GUI opens and moves", VcIcons.BOUNCE, List.of(
+               new OptSlider("GUI Animation Duration", () -> VoidCyanClient.guiAnimationDurationMs + " ms", () -> VoidCyanClient.guiAnimationDurationMs / 2000.0,
+                  v -> VoidCyanClient.guiAnimationDurationMs = (int)Math.round(Math.max(0.0, Math.min(1.0, v)) * 200.0) * 10),
+               new OptToggle("Notification Animations", "Notifications slide in and out", () -> VoidCyanClient.isNotificationsAnimEnabled,
+                  () -> VoidCyanClient.isNotificationsAnimEnabled = !VoidCyanClient.isNotificationsAnimEnabled),
+               new OptToggle("Smooth Zoom", "Zoom eases in instead of snapping", () -> VoidCyanClient.zoomSmoothAnimation,
+                  () -> VoidCyanClient.zoomSmoothAnimation = !VoidCyanClient.zoomSmoothAnimation)
+            )));
+            s.add(new OptSection("Font", "TEXT", "A modern font for the whole game", VcIcons.NOTES, List.of(
+               new OptCustom(ClickGuiScreen::fontChipsHeight, this::drawFontChips),
+               new OptCycle("Font", ClientFonts.NAMES.length + " fonts for menus, chat, the HUD and the whole game", () -> ClientFonts.NAMES[ClientFonts.font],
+                  () -> ClientFonts.step(-1), () -> ClientFonts.step(1)),
+               new OptToggle("Font Outside VoidCyan", "Off: only VoidCyan's menus use the font; chat, the HUD and Minecraft's screens keep Minecraft's",
+                  () -> ClientFonts.everywhere, () -> ClientFonts.everywhere = !ClientFonts.everywhere)
+            )));
+            s.add(new OptSection("Main GUI", "GUI", "Size, transparency, glow, buttons and toggles of this window", VcIcons.WINDOW, List.of(
+               new OptCycle("Theme", "Default, Glow, Glass, Minimal, Compact, Big Buttons, Solid, Bubbly, Sharp, Neon Pulse",
+                  () -> GuiLook.preset >= 0 ? GuiLook.PRESETS[GuiLook.preset] : "Custom",
+                  () -> GuiLook.applyPreset((Math.max(0, GuiLook.preset) + GuiLook.PRESETS.length - 1) % GuiLook.PRESETS.length),
+                  () -> GuiLook.applyPreset((GuiLook.preset + 1) % GuiLook.PRESETS.length)),
+               new OptSlider("Window Transparency", () -> (100 - GuiLook.windowOpacity) + "%", () -> (100 - GuiLook.windowOpacity) / 85.0, v -> {
+                  GuiLook.windowOpacity = 100 - (int)Math.round(Math.max(0.0, Math.min(1.0, v)) * 85.0);
+                  GuiLook.preset = -1;
+               }),
+               new OptSlider("Glow Strength", () -> GuiLook.glowStrength + "%", () -> GuiLook.glowStrength / 250.0, v -> {
+                  GuiLook.glowStrength = (int)Math.round(Math.max(0.0, Math.min(1.0, v)) * 250.0);
+                  GuiLook.preset = -1;
+               }),
+               new OptSlider("Toggle Size", () -> GuiLook.toggleScale + "%", () -> (GuiLook.toggleScale - 60) / 100.0, v -> {
+                  GuiLook.toggleScale = 60 + (int)Math.round(Math.max(0.0, Math.min(1.0, v)) * 100.0);
+                  GuiLook.preset = -1;
+               }),
+               new OptButton("Customize", "Window size, glow, button height, spacing, roundness, toggles and more", "Open",
+                  () -> this.client.setScreen(new GuiLookScreen(this))),
+               new OptButton("GUI Customizer", "Restyle each part of the GUI: materials, colors, fonts and text size", "Open", () -> {
+                  if (GuiParts.editorMode == 1) this.targetTab = 0;
+                  this.openCustomizer(GuiParts.BRAND);
+               }),
+               new OptCycle("Customizer Mode", "Right-click any part of the GUI. Side Preview: its own screen with the GUI beside it. Right-Click Panel: a panel slides in",
+                  () -> GuiParts.MODES[GuiParts.editorMode],
+                  () -> GuiParts.editorMode = (GuiParts.editorMode + GuiParts.MODES.length - 1) % GuiParts.MODES.length,
+                  () -> GuiParts.editorMode = (GuiParts.editorMode + 1) % GuiParts.MODES.length)
+            )));
+            s.add(new OptSection("Settings Windows", "STYLE", "16 themes and 60+ options for every module's settings window", VcIcons.BRUSH, List.of(
+               new OptCycle("Theme", "VoidCyan, Midnight, OLED, Glass, Paper, Terminal, Sakura and more",
+                  () -> SettingsStyle.preset >= 0 ? SettingsStyle.PRESETS[SettingsStyle.preset] : "Custom",
+                  () -> SettingsStyle.applyPreset((Math.max(0, SettingsStyle.preset) + SettingsStyle.PRESETS.length - 1) % SettingsStyle.PRESETS.length),
+                  () -> SettingsStyle.applyPreset((SettingsStyle.preset + 1) % SettingsStyle.PRESETS.length)),
+               new OptButton("Customize", "Colors, corners, toggles, sliders, text, header, animations and more", "Open",
+                  () -> this.client.setScreen(new SettingsStyleScreen(this)))
+            )));
+            s.add(new OptSection("Click Sounds", "SOUND", "A sound on every click; pick one or add your own", VcIcons.SPEAKER, List.of(
+               new OptToggle("Click Sounds", "Play a sound when you click", () -> ClickSounds.enabled, () -> ClickSounds.enabled = !ClickSounds.enabled),
+               new OptCycle("Sound", "Built-in sounds and your own files", ClickSounds::label, () -> ClickSounds.step(-1), () -> ClickSounds.step(1)),
+               new OptSlider("Volume", () -> ClickSounds.volume + "%", () -> ClickSounds.volume / 100.0,
+                  v -> ClickSounds.volume = (int)Math.round(Math.max(0.0, Math.min(1.0, v)) * 100.0)),
+               new OptCycle("Plays In", "VoidCyan's menus, every menu, or also clicks in game", () -> ClickSounds.SCOPES[ClickSounds.scope],
+                  () -> ClickSounds.scope = (ClickSounds.scope + ClickSounds.SCOPES.length - 1) % ClickSounds.SCOPES.length,
+                  () -> ClickSounds.scope = (ClickSounds.scope + 1) % ClickSounds.SCOPES.length),
+               new OptToggle("Random Pitch", "Each click sounds slightly different", () -> ClickSounds.randomPitch,
+                  () -> ClickSounds.randomPitch = !ClickSounds.randomPitch),
+               new OptToggle("Replace Button Sound", "Minecraft's buttons use your click instead of their own", () -> ClickSounds.replaceVanilla,
+                  () -> ClickSounds.replaceVanilla = !ClickSounds.replaceVanilla),
+               new OptButton("Upload Your Own", ".wav, .mp3 or .ogg; it's copied in and picked", "Upload", ClickSounds::upload),
+               new OptButton("Sounds Folder", "Drop sound files here, they show up under Sound", "Open", ClickSounds::openFolder),
+               new OptButton("Test", "Hear the current click", "Play", ClickSounds::play)
+            )));
+            if (GuiAtmosphere.available()) {
+               s.add(new OptSection("3D Atmosphere", "3D", "Animated backgrounds, light and depth", VcIcons.CUBE_AXES, List.of(
+                  new OptCustom(GuiAtmosphere::cardHeight, this::drawAtmosphereRow)
+               )));
+            }
+         }
+         case 2 -> {
+            s.add(new OptSection("Display Options", "HUD", "Overlays, particles and visuals", VcIcons.MONITOR, List.of(
+               new OptButton("Overlay Settings", "HUD overlays and screen effects", "Open", () -> this.client.setScreen(new OverlaysSettingsScreen(this))),
+               new OptButton("Particle Settings", "Hit and world particles", "Open", () -> this.client.setScreen(new ParticlesSettingsScreen(this))),
+               new OptButton("Visual Settings", "Fog, sky and world visuals", "Open", () -> this.client.setScreen(new VisualSettingsScreen(this)))
+            )));
+            s.add(new OptSection("Tab List", "HUD", "How big the player list is when you hold Tab", VcIcons.PEOPLE, List.of(
+               new OptSlider("Tab List Size", () -> Math.round(VoidCyanClient.tabListScale * 100.0F) + "%", () -> (VoidCyanClient.tabListScale - 0.3) / 1.2,
+                  v -> VoidCyanClient.tabListScale = Math.round((0.3F + (float)Math.max(0.0, Math.min(1.0, v)) * 1.2F) * 20.0F) / 20.0F)
+            )));
+            s.add(new OptSection("Inventory", "SCREEN", "Container search and recipe book", VcIcons.BOXES, List.of(
+               new OptToggle(VIS_TITLES[0], VIS_DESCS[0], () -> VoidCyanClient.isContainerSearchEnabled,
+                  () -> VoidCyanClient.isContainerSearchEnabled = !VoidCyanClient.isContainerSearchEnabled),
+               new OptToggle(VIS_TITLES[1], VIS_DESCS[1], () -> VoidCyanClient.inventoryRecipeRight,
+                  () -> VoidCyanClient.inventoryRecipeRight = !VoidCyanClient.inventoryRecipeRight),
+               new OptSlider("Search Darkness", () -> VoidCyanClient.containerSearchDarkness + "%", () -> (VoidCyanClient.containerSearchDarkness - 10) / 90.0,
+                  v -> VoidCyanClient.containerSearchDarkness = 10 + (int)Math.round(Math.max(0.0, Math.min(1.0, v)) * 90.0))
+            )));
+         }
+         case 4 -> s.addAll(this.customSections());
+         default -> s.addAll(this.optSections());
+      }
+      this.globalSecs[page] = s;
+      return s;
+   }
+
+   // ---- Global Settings > Customizability: every main GUI and settings window style option ----
+
+   private static final Runnable GL_EDIT = () -> GuiLook.preset = -1;
+   private static final Runnable SS_EDIT = () -> SettingsStyle.preset = -1;
+
+   private static Runnable edited(Runnable r, Runnable mark) {
+      return () -> {
+         r.run();
+         mark.run();
+      };
+   }
+
+   private static OptSlider intRow(String name, int min, int max, String unit, java.util.function.IntSupplier get, java.util.function.IntConsumer set, Runnable mark) {
+      return new OptSlider(name, () -> get.getAsInt() + unit, () -> (get.getAsInt() - min) / (double)(max - min), v -> {
+         set.accept(min + (int)Math.round(Math.max(0.0, Math.min(1.0, v)) * (max - min)));
+         mark.run();
+      });
+   }
+
+   /** Slider whose far-left position means Auto (stored as -1). */
+   private static OptSlider autoRow(String name, int min, int max, java.util.function.IntSupplier get, java.util.function.IntConsumer set, Runnable mark) {
+      int n = max - min + 1;
+      return new OptSlider(name, () -> get.getAsInt() < 0 ? "Auto" : String.valueOf(get.getAsInt()),
+         () -> get.getAsInt() < 0 ? 0.0 : (get.getAsInt() - min + 1) / (double)n, v -> {
+            int i = (int)Math.round(Math.max(0.0, Math.min(1.0, v)) * n);
+            set.accept(i <= 0 ? -1 : min + i - 1);
+            mark.run();
+         });
+   }
+
+   /** Slider where 0 means Auto and anything below lo snaps to it. */
+   private static OptSlider zeroAutoRow(String name, int lo, int max, java.util.function.IntSupplier get, java.util.function.IntConsumer set, Runnable mark) {
+      return new OptSlider(name, () -> get.getAsInt() <= 0 ? "Auto" : String.valueOf(get.getAsInt()), () -> get.getAsInt() / (double)max, v -> {
+         int x = (int)Math.round(Math.max(0.0, Math.min(1.0, v)) * max);
+         set.accept(x < lo ? 0 : x);
+         mark.run();
+      });
+   }
+
+   private static OptToggle boolRow(String name, String desc, java.util.function.BooleanSupplier get, Runnable flip, Runnable mark) {
+      return new OptToggle(name, desc, get, edited(flip, mark));
+   }
+
+   private static OptCycle cycleRow(String name, String desc, String[] opts, java.util.function.IntSupplier get, java.util.function.IntConsumer set, Runnable mark) {
+      int n = opts.length;
+      return new OptCycle(name, desc, () -> opts[Math.max(0, Math.min(n - 1, get.getAsInt()))],
+         edited(() -> set.accept((Math.max(0, get.getAsInt()) + n - 1) % n), mark), edited(() -> set.accept((Math.max(0, get.getAsInt()) + 1) % n), mark));
+   }
+
+   /** Color swatch (opens the picker); with an Auto chip when the color can be left automatic (-1). */
+   private OptCustom colorRow(String name, String desc, java.util.function.IntSupplier get, java.util.function.IntConsumer set, int fallback, boolean autoable, Runnable mark) {
+      return new OptCustom(() -> 24, (context, x, y, w, mouseX, mouseY, a, interactive) -> {
+         this.drawRowLabel(context, name, desc, x, y - 1, w, a);
+         int cur = get.getAsInt();
+         boolean auto = autoable && cur < 0;
+         int rgb = auto ? fallback : cur & 0xFFFFFF;
+         int sx = x + w - 10 - 34, sy = y + 5;
+         boolean sh = interactive && GuiStyle.inRect(mouseX, mouseY, sx, sy, 34, 14);
+         Round.rect(context, sx, sy, 34, 14, 5, (int)(a * (auto ? 0.45F : 1.0F)) << 24 | rgb);
+         Round.outline(context, sx, sy, 34, 14, 5, (int)(a * (sh ? 0.9F : 0.35F)) << 24 | 0xFFFFFF);
+         if (interactive) this.optHits.add(new OptHit(sx, sy, 34, 14, () -> this.openColorRow(name, rgb, v -> {
+            set.accept(v & 0xFFFFFF);
+            mark.run();
+         })));
+         if (autoable) {
+            int tw = this.textRenderer.getWidth("Auto") + 12, ax = sx - 6 - tw;
+            boolean ah = interactive && GuiStyle.inRect(mouseX, mouseY, ax, sy, tw, 14);
+            Round.rect(context, ax, sy, tw, 14, 7, auto ? (int)(a * 0.85F) << 24 | this.primaryColor & 0xFFFFFF : (int)(a * (ah ? 0.22F : 0.12F)) << 24 | 0xFFFFFF);
+            GuiStyle.textCentered(context, this.textRenderer, "Auto", ax + tw / 2, sy + 3, (int)(a * (auto || ah ? 1.0F : 0.6F)) << 24 | 0xFFFFFF);
+            if (interactive) this.optHits.add(new OptHit(ax, sy, tw, 14, () -> {
+               set.accept(auto ? fallback : -1);
+               mark.run();
+            }));
+         }
+      });
+   }
+
+   /** Every look option of the Cards / Standard Client GUI, one section per group, plus themes and share codes. */
+   private List<OptSection> altGuiSections(String gui, String tag, int icon, AltGuiScreen alt) {
+      Runnable m = VoidCyanClient::markConfigDirty;
+      String[] presets = alt.presets();
+      int[] picked = {-1};
+      Runnable applyPicked = () -> {
+         alt.applyPreset(picked[0]);
+         alt.sanitize();
+         m.run();
+      };
+      List<OptSection> out = new ArrayList<>();
+      out.add(new OptSection(gui, tag, "Themes, random looks and share codes", icon, List.of(
+         new OptCycle(gui + " Theme", "Ready-made looks", () -> picked[0] >= 0 ? presets[picked[0]] : "Custom", () -> {
+            picked[0] = (Math.max(0, picked[0]) + presets.length - 1) % presets.length;
+            applyPicked.run();
+         }, () -> {
+            picked[0] = (picked[0] + 1) % presets.length;
+            applyPicked.run();
+         }),
+         new OptButton("Random " + gui + " Look", "Random colors and sizes", "Roll", () -> {
+            alt.randomize();
+            picked[0] = -1;
+            m.run();
+         }),
+         new OptButton("Copy " + gui + " Code", "Share your exact look", "Copy", () -> {
+            this.client.keyboard.setClipboard(alt.lookCode());
+            this.optSay(gui + " code copied to the clipboard");
+         }),
+         new OptButton("Paste " + gui + " Code", "Use a code from a friend", "Paste", () -> {
+            String code = this.client.keyboard.getClipboard();
+            if (code != null && alt.applyLookCode(code.trim())) {
+               alt.sanitize();
+               picked[0] = -1;
+               m.run();
+               this.optSay(gui + " look applied");
+            } else {
+               this.optSay("No " + gui + " code in the clipboard");
+            }
+         }),
+         new OptButton("Reset " + gui + " Look", "Back to the defaults", "Reset", () -> {
+            alt.resetLook();
+            picked[0] = 0;
+            m.run();
+         })
+      )));
+      String head = "Options";
+      List<OptRow> rows = new ArrayList<>();
+      for (AltGuiScreen.Opt o : alt.options()) {
+         if (o instanceof AltGuiScreen.Head h) {
+            if (!rows.isEmpty()) out.add(new OptSection(gui + ": " + head, tag, head + " of the " + gui, icon, rows));
+            head = h.name();
+            rows = new ArrayList<>();
+         } else if (o instanceof AltGuiScreen.Slide sl) {
+            int step = Math.max(1, sl.step());
+            rows.add(intRow(sl.name(), sl.min(), sl.max(), sl.unit(), sl.get(), v -> {
+               int snapped = sl.min() + Math.round((v - sl.min()) / (float)step) * step;
+               sl.set().accept(Math.max(sl.min(), Math.min(sl.max(), snapped)));
+            }, m));
+         } else if (o instanceof AltGuiScreen.Tog t) {
+            rows.add(boolRow(t.name(), "", t.get(), t.flip(), m));
+         } else if (o instanceof AltGuiScreen.Pick p) {
+            rows.add(cycleRow(p.name(), "", p.choices(), p.get(), p.set(), m));
+         } else if (o instanceof AltGuiScreen.Col col) {
+            boolean autoable = col.auto() != null;
+            int fallback = autoable ? col.auto().getAsInt() & 0xFFFFFF : Math.max(0, col.get().getAsInt()) & 0xFFFFFF;
+            rows.add(this.colorRow(col.name(), autoable ? "Auto follows the look" : "", col.get(), col.set(), fallback, autoable, m));
+         } else if (o instanceof AltGuiScreen.Act act) {
+            rows.add(new OptButton(act.name(), "", "Go", edited(act.run(), m)));
+         } else if (o instanceof AltGuiScreen.Txt tx) {
+            rows.add(new OptCustom(() -> 24, (context, x, y, w, mouseX, mouseY, a, interactive) -> {
+               String cur = tx.get().get();
+               this.drawRowLabel(context, tx.name(), cur == null || cur.isEmpty() ? "(empty)" : "\"" + cur + "\"", x, y - 1, w, a);
+               String[] labels = {"Clear", "Paste"};
+               int bx = x + w - 10;
+               for (int i = labels.length - 1; i >= 0; i--) {
+                  int bw = this.textRenderer.getWidth(labels[i]) + 14;
+                  bx -= bw;
+                  boolean hov = interactive && GuiStyle.inRect(mouseX, mouseY, bx, y + 4, bw, 16);
+                  Round.rect(context, bx, y + 4, bw, 16, 6, (int)(a * (hov ? 0.4F : 0.22F)) << 24 | (this.primaryColor & 0xFFFFFF));
+                  GuiStyle.textCentered(context, this.textRenderer, labels[i], bx + bw / 2, y + 8, a << 24 | 0xFFFFFF);
+                  int k = i;
+                  if (interactive) this.optHits.add(new OptHit(bx, y + 4, bw, 16, () -> {
+                     if (k == 0) {
+                        tx.set().accept("");
+                     } else {
+                        String clip = this.client.keyboard.getClipboard();
+                        if (clip != null) {
+                           clip = clip.replaceAll("\s+", " ").trim();
+                           tx.set().accept(clip.length() > tx.max() ? clip.substring(0, tx.max()) : clip);
+                        }
+                     }
+                     m.run();
+                  }));
+                  bx -= 6;
+               }
+            }));
+         }
+      }
+      if (!rows.isEmpty()) out.add(new OptSection(gui + ": " + head, tag, head + " of the " + gui, icon, rows));
+      return out;
+   }
+
+   private void openColorRow(String name, int rgb, java.util.function.IntConsumer apply) {
+      this.clearTextFocus();
+      this.colorModal = new ColorPickerModal(this.windowX + this.windowW / 2, this.windowY + this.windowH / 2, 0xFF000000 | rgb, name, "Customizability", applied -> {
+         apply.accept(applied);
+         VoidCyanClient.saveConfig();
+      });
+   }
+
+   private void optSay(String message) {
+      this.optStatus = message;
+      this.optStatusAt = System.currentTimeMillis();
+   }
+
+   /** Dev visual test: the Cosmetics wardrobe on one category. */
+   void uiTestStage(float yaw, boolean scrollDown) {
+      this.cosmeticsPanel().uiTestStage(yaw, scrollDown);
+   }
+
+   void uiTestRecolor(int category, int item) {
+      this.currentTab = 8;
+      this.targetTab = 8;
+      this.cosmeticsPanel().uiTestRecolor(category, item);
+   }
+
+   /** Dev visual test: open on one top tab (0 Modules .. 8 Cosmetics). */
+   void uiTestTab(int tab) {
+      this.currentTab = tab;
+      this.targetTab = tab;
+   }
+
+   /** Dev visual test: Extras on one sub tab. */
+   void uiTestExtras(int sub, String typed) {
+      this.currentTab = 7;
+      this.targetTab = 7;
+      this.extrasSubTab = sub;
+      if (typed != null) this.skinPanel().uiTestInput(typed);
+   }
+
+   /** Dev visual test: My Sets with this saved set's name being typed (-1 = none). */
+   void uiTestRename(int id) {
+      this.cosmeticsPanel().uiTestRename(id);
+   }
+
+   void uiTestCosmetics(int category) {
+      this.currentTab = 8;
+      this.targetTab = 8;
+      this.cosmeticsPanel().uiTestCategory(category);
+   }
+
+   /** Dev visual test: Cosmetics > Emotes with the emote picker open for a slot. */
+   void uiTestEmotePicker(int slot) {
+      this.cosmeticsPanel().uiTestEmotePicker(slot);
+   }
+
+   /** Dev test: Global Settings > Performance with only `openSection` open (null = all closed), scrolled to the top. */
+   void uiTestPerformance(String openSection) {
+      this.currentTab = 3;
+      this.targetTab = 3;
+      this.globalSubTab = 3;
+      this.secOpen.clear();
+      for (String k : new String[]{"Benchmark", "Frame Rate", "Entities", "Blocks", "Particles & Sky", "Memory", "Sound"}) this.secOpen.put(k, k.equals(openSection));
+      this.scrollOffset = 0;
+      this.targetScrollOffset = 0;
+   }
+
+   /** Dev visual test: Global Settings > Customizability with one section open, scrolled down by the given amount. */
+   void uiTestCustomizability(String openSection, int scroll) {
+      this.currentTab = 3;
+      this.targetTab = 3;
+      this.globalSubTab = 4;
+      this.globalPillX = -1.0F;
+      if (openSection != null) {
+         for (OptSection sec : this.customSections()) this.secOpen.put(sec.title(), false);
+         this.secOpen.put(openSection, true);
+         if (scroll < 0) {
+            // Scroll so the opened section sits at the top: every closed card above it is 32 tall plus an 8 gap
+            scroll = 0;
+            for (OptSection sec : this.customSections()) {
+               if (sec.title().equals(openSection)) break;
+               scroll += 40;
+            }
          }
       }
 
-      int trackY = optY + 130;
-      if (GuiStyle.inRect(mouseX, mouseY, x + 12, trackY - 2, 250, 14)) {
-         this.draggingSlider = "signdist";
-         double norm = Math.max(0.0, Math.min(1.0, (mouseX - x - 12.0) / 250.0));
-         OptimizeManager.signTextDistance = 1 + (int)Math.round(norm * 127.0);
-         VoidCyanClient.saveConfig();
-         return true;
+      this.scrollOffset = scroll;
+      this.targetScrollOffset = scroll;
+   }
+
+   private List<OptSection> customSections() {
+      Runnable g = GL_EDIT, w = SS_EDIT;
+      List<OptSection> s = new ArrayList<>();
+      Runnable mm = MainMenuConfig::save;
+      s.add(new OptSection("Main Menu", "MENU", "Layouts, scenes and your own pictures, with a preview", VcIcons.IMAGE, List.of(
+         new OptCustom(ClickGuiScreen::menuPreviewHeight, this::drawMenuPreview),
+         boolRow("Custom Main Menu", "Replace Minecraft's title screen", () -> MainMenuConfig.enabled, () -> MainMenuConfig.enabled = !MainMenuConfig.enabled, mm),
+         cycleRow("Layout", "Where the buttons sit", MainMenuConfig.LAYOUTS, () -> MainMenuConfig.layout, v -> {
+            MainMenuConfig.layout = v;
+            MENU_PREVIEW.replay();
+         }, mm),
+         cycleRow("Background", "Scenes, pictures or panorama", MenuBackgrounds.CHOICE_NAMES, () -> MainMenuConfig.background, v -> {
+            MainMenuConfig.background = v;
+            if (v == MenuBackgrounds.RANDOM) MenuBackgrounds.onTitleOpened();
+         }, mm),
+         cycleRow("Particles", "Floating bits over the background", MainMenuConfig.PARTICLES, () -> MainMenuConfig.particles, v -> MainMenuConfig.particles = v, mm),
+         cycleRow("Intro", "Plays when the title screen opens", MainMenuConfig.INTROS, () -> MainMenuConfig.intro, v -> {
+            MainMenuConfig.intro = v;
+            MENU_PREVIEW.replay();
+         }, mm),
+         cycleRow("Hover Style", "Buttons under your mouse", MainMenuConfig.HOVERS, () -> MainMenuConfig.hoverStyle, v -> MainMenuConfig.hoverStyle = v, mm),
+         cycleRow("Accent", "Color of highlights and glows", MainMenuConfig.ACCENT_MODES, () -> MainMenuConfig.accentMode, v -> MainMenuConfig.accentMode = v, mm),
+         boolRow("Background On Other Menus", "Worlds, servers, options", () -> MainMenuConfig.bgOnMenus, () -> MainMenuConfig.bgOnMenus = !MainMenuConfig.bgOnMenus, mm),
+         new OptButton("Main Menu Editor", "Every option, with a big live preview", "Open", () -> this.client.setScreen(new MainMenuSettingsScreen(this))),
+         new OptButton("Upload Background", "PNG, JPG, GIF or MP4", "Upload", MenuBackgrounds::upload),
+         new OptButton("Backgrounds Folder", "Where your pictures are kept", "Open", MenuBackgrounds::openFolder),
+         new OptButton("Full Screen Preview", "See it over the whole window", "Open", () -> MenuPreview.openFull(this)),
+         new OptButton("Main Menu Tour", "A quick guided walk through it", "Start", () -> this.client.setScreen(new MainMenuTutorialScreen(this)))
+      )));
+      s.add(new OptSection("GUI Styles", "GUIS", "Cool, Orbit, Cards and Standard Client, each with a live preview", VcIcons.WINDOW, List.of(
+         new OptCustom(ClickGuiScreen::guiPreviewHeight, this::drawGuiPreview),
+         new OptCycle("Theme", "Ready-made looks for the GUI shown", this::guiThemeName, () -> this.guiTheme(-1), () -> this.guiTheme(1)),
+         new OptButton("Style Editor", "Every option, with the GUI live beside them", "Open",
+            () -> this.client.setScreen(GuiPreview.editorScreen(this, guiPreviewKind()))),
+         new OptButton("Full Screen Preview", "See the GUI shown over the whole window", "Open", () -> GuiPreview.openFull(this, guiPreviewKind())),
+         new OptButton("Replay Opening", "Play its opening animation again", "Replay", () -> GuiPreview.replay(guiPreviewKind())),
+         new OptButton("Random Look", "Roll a random look for the GUI shown", "Roll", () -> {
+            int k = guiPreviewKind();
+            if (classicKind(k)) GuiLook.randomize();
+            else GuiPreview.editor(k).randomize();
+            GUI_THEME[k] = -1;
+            this.optSay("Rolled a random " + GuiPreview.name(k) + " look");
+         }),
+         new OptButton("Copy Look Code", "Share the look of the GUI shown", "Copy", () -> {
+            int k = guiPreviewKind();
+            this.client.keyboard.setClipboard(classicKind(k) ? GuiLook.exportCode() : GuiPreview.editor(k).code());
+            this.optSay(GuiPreview.name(k) + " look code copied to the clipboard");
+         }),
+         new OptButton("Paste Look Code", "Use a code from a friend", "Paste", () -> {
+            int k = guiPreviewKind();
+            String code = this.client.keyboard.getClipboard();
+            boolean ok = classicKind(k) ? GuiLook.importCode(code) : GuiPreview.editor(k).applyCode(code);
+            if (ok) GUI_THEME[k] = -1;
+            this.optSay(ok ? GuiPreview.name(k) + " look applied" : "No " + GuiPreview.name(k) + " look code in the clipboard");
+         }),
+         new OptButton("Reset Look", "Back to its defaults", "Reset", () -> {
+            int k = guiPreviewKind();
+            if (classicKind(k)) GuiLook.applyPreset(Math.max(0, GuiLook.preset));
+            else GuiPreview.editor(k).reset();
+            GUI_THEME[k] = -1;
+            this.optSay(GuiPreview.name(k) + " look reset");
+         }),
+         new OptButton("Use This GUI", "Switch your GUI to the one shown", "Use", () -> {
+            int k = guiPreviewKind();
+            if (VoidCyanClient.guiType == k) {
+               this.optSay(GuiPreview.name(k) + " is already your GUI");
+               return;
+            }
+            VoidCyanClient.guiType = k;
+            VoidCyanClient.saveConfig();
+            VoidCyanClient.openMainGui(this.client, null);
+         })
+      )));
+      s.add(new OptSection("Themes & Sharing", "THEMES", "Ready-made looks, random looks and share codes", VcIcons.BRUSH, List.of(
+         new OptCycle("Main GUI Theme", "This window's look", () -> GuiLook.preset >= 0 ? GuiLook.PRESETS[GuiLook.preset] : "Custom",
+            () -> GuiLook.applyPreset((Math.max(0, GuiLook.preset) + GuiLook.PRESETS.length - 1) % GuiLook.PRESETS.length),
+            () -> GuiLook.applyPreset((GuiLook.preset + 1) % GuiLook.PRESETS.length)),
+         new OptCycle("Settings Window Theme", "Every module's settings window", () -> SettingsStyle.preset >= 0 ? SettingsStyle.PRESETS[SettingsStyle.preset] : "Custom",
+            () -> SettingsStyle.applyPreset((Math.max(0, SettingsStyle.preset) + SettingsStyle.PRESETS.length - 1) % SettingsStyle.PRESETS.length),
+            () -> SettingsStyle.applyPreset((SettingsStyle.preset + 1) % SettingsStyle.PRESETS.length)),
+         new OptButton("Random Main GUI", "Roll a random look", "Roll", GuiLook::randomize),
+         new OptButton("Random Settings Windows", "Roll a random look", "Roll", SettingsStyle::randomize),
+         new OptButton("Copy GUI Code", "Share your exact main GUI look", "Copy", () -> {
+            this.client.keyboard.setClipboard(GuiLook.exportCode());
+            this.optSay("GUI code copied to the clipboard");
+         }),
+         new OptButton("Paste GUI Code", "Use a code from a friend", "Paste", () ->
+            this.optSay(GuiLook.importCode(this.client.keyboard.getClipboard()) ? "GUI look applied" : "No GUI code in the clipboard")),
+         new OptButton("Copy Settings Window Code", "Share your settings window look", "Copy", () -> {
+            this.client.keyboard.setClipboard(SettingsStyle.exportCode());
+            this.optSay("Settings window code copied to the clipboard");
+         }),
+         new OptButton("Paste Settings Window Code", "Use a code from a friend", "Paste", () ->
+            this.optSay(SettingsStyle.importCode(this.client.keyboard.getClipboard()) ? "Settings window look applied" : "No settings window code in the clipboard")),
+         new OptButton("Reset Main GUI", "Back to the theme's defaults", "Reset", () -> GuiLook.applyPreset(Math.max(0, GuiLook.preset))),
+         new OptButton("Reset Settings Windows", "Back to the theme's defaults", "Reset", () -> SettingsStyle.applyPreset(Math.max(0, SettingsStyle.preset))),
+         new OptButton("Main GUI Editor", "These options with a live preview", "Open", () -> this.client.setScreen(new GuiLookScreen(this))),
+         new OptButton("GUI Customizer", "Restyle each part of the GUI, with a live preview or a right-click panel", "Open", () -> {
+            if (GuiParts.editorMode == 1) this.targetTab = 0;
+            this.openCustomizer(GuiParts.BRAND);
+         }),
+         new OptButton("Settings Window Editor", "These options with a live preview", "Open", () -> this.client.setScreen(new SettingsStyleScreen(this)))
+      )));
+      s.add(new OptSection("Fonts", "TEXT", ClientFonts.NAMES.length + " fonts for the whole game: menus, chat and HUD", VcIcons.NOTES, List.of(
+         new OptCustom(ClickGuiScreen::fontChipsHeight, this::drawFontChips),
+         boolRow("Text Shadow", "Shadow under the GUI's text", () -> GuiLook.textShadow, () -> GuiLook.textShadow = !GuiLook.textShadow, g),
+         intRow("Page Title Size", 60, 400, "%", () -> GuiLook.titleScale, v -> GuiLook.titleScale = v, g),
+         new OptButton("Brand Name & Page Title", "Type your own client name, subtitle and title", "Edit", () -> this.client.setScreen(GuiLookScreen.onPage(this, 7)))
+      )));
+      s.add(new OptSection("Window", "WINDOW", "Size, roundness, transparency and color", VcIcons.WINDOW, List.of(
+         new OptSlider("Click GUI Scale", () -> String.format("%.1fx", this.pendingGuiScale > 0.0F ? this.pendingGuiScale : VoidCyanClient.clickGuiScale / GuiScaleManager.CLICK_GUI_SCALE_BASE),
+            () -> ((this.pendingGuiScale > 0.0F ? this.pendingGuiScale : VoidCyanClient.clickGuiScale / GuiScaleManager.CLICK_GUI_SCALE_BASE) - 0.5) / 1.5,
+            // Applied when the mouse is released, like the one in Animations & Looks
+            v -> this.pendingGuiScale = Math.round((0.5F + (float)Math.max(0.0, Math.min(1.0, v)) * 1.5F) * 10.0F) / 10.0F),
+         intRow("Width", 30, 100, "% of screen", () -> GuiLook.windowWidth, v -> GuiLook.windowWidth = v, g),
+         intRow("Height", 30, 100, "% of screen", () -> GuiLook.windowHeight, v -> GuiLook.windowHeight = v, g),
+         intRow("Corner Roundness", 0, 40, "", () -> GuiLook.windowRadius, v -> GuiLook.windowRadius = v, g),
+         intRow("Transparency", 0, 100, "%", () -> 0 + 100 - GuiLook.windowOpacity, v -> GuiLook.windowOpacity = 0 + 100 - v, g),
+         this.colorRow("Window Color", "Body of the window", () -> GuiLook.windowColor, v -> GuiLook.windowColor = v, 0x0C0A12, true, g),
+         intRow("Outline Strength", 0, 100, "%", () -> GuiLook.outlineOpacity, v -> GuiLook.outlineOpacity = v, g),
+         intRow("Darken Behind GUI", 0, 100, "%", () -> GuiLook.backdropDim, v -> GuiLook.backdropDim = v, g),
+         boolRow("Blur Behind GUI", "Square GUI: blur the game behind", () -> GuiLook.squareBlur, () -> GuiLook.squareBlur = !GuiLook.squareBlur, g),
+         intRow("Square Dim", 0, 100, "%", () -> GuiLook.squareDim, v -> GuiLook.squareDim = v, g),
+         intRow("Top Shine", 0, 300, "%", () -> GuiLook.topSheen, v -> GuiLook.topSheen = v, g),
+         cycleRow("GUI Accent", "Theme color, a color just for the GUI, or rainbow", GuiLook.ACCENT_MODES, () -> GuiLook.accentMode, v -> GuiLook.accentMode = v, g),
+         this.colorRow("Custom Accent", "Used when GUI Accent is Custom", () -> GuiLook.accentColor, v -> {
+            GuiLook.accentColor = v;
+            GuiLook.accentMode = 1;
+         }, 0x3FD7E6, false, g)
+      )));
+      s.add(new OptSection("Glow", "GLOW", "Color, strength, size and pulse around the window", VcIcons.SPARKLE, List.of(
+         cycleRow("Glow Color", "Theme color, custom, rainbow or off", GuiLook.GLOW_MODES, () -> GuiLook.glowMode, v -> GuiLook.glowMode = v, g),
+         this.colorRow("Custom Glow Color", "Used when Glow Color is Custom", () -> GuiLook.glowColor, v -> GuiLook.glowColor = v, 0x5AA9FF, false, g),
+         intRow("Glow Strength", 0, 400, "%", () -> GuiLook.glowStrength, v -> GuiLook.glowStrength = v, g),
+         intRow("Glow Size", 0, 80, "", () -> GuiLook.glowSize, v -> GuiLook.glowSize = v, g),
+         boolRow("Pulse", "The glow slowly breathes", () -> GuiLook.glowPulse, () -> GuiLook.glowPulse = !GuiLook.glowPulse, g)
+      )));
+      s.add(new OptSection("Sidebar", "SIDEBAR", "Width, colors, categories and logo", VcIcons.CUBES, List.of(
+         intRow("Sidebar Width", 100, 280, "", () -> GuiLook.sidebarWidth, v -> GuiLook.sidebarWidth = v, g),
+         autoRow("Sidebar Roundness", 0, 40, () -> GuiLook.sidebarRadius, v -> GuiLook.sidebarRadius = v, g),
+         intRow("Sidebar Transparency", 0, 100, "%", () -> 0 + 100 - GuiLook.sidebarOpacity, v -> GuiLook.sidebarOpacity = 0 + 100 - v, g),
+         this.colorRow("Sidebar Color", "Behind the categories", () -> GuiLook.sidebarColor, v -> GuiLook.sidebarColor = v, 0x07090D, true, g),
+         autoRow("Divider Line", 0, 100, () -> GuiLook.sidebarDivider, v -> GuiLook.sidebarDivider = v, g),
+         intRow("Category Height", 10, 48, "", () -> GuiLook.catButtonHeight, v -> GuiLook.catButtonHeight = v, g),
+         intRow("Category Spacing", 0, 24, "", () -> GuiLook.catButtonSpacing, v -> GuiLook.catButtonSpacing = v, g),
+         intRow("Category Roundness", 0, 24, "", () -> GuiLook.catButtonRadius, v -> GuiLook.catButtonRadius = v, g),
+         intRow("Category Highlight", 0, 300, "%", () -> GuiLook.catButtonOpacity, v -> GuiLook.catButtonOpacity = v, g),
+         cycleRow("Selected Category Look", "How the open category stands out", GuiLook.CAT_STYLES, () -> GuiLook.catSelectStyle, v -> GuiLook.catSelectStyle = v, g),
+         intRow("Category Hover", 0, 300, "%", () -> GuiLook.catHover, v -> GuiLook.catHover = v, g),
+         boolRow("Category Icons", "Little icons before the names", () -> GuiLook.catIcons, () -> GuiLook.catIcons = !GuiLook.catIcons, g),
+         intRow("Category Icon Size", 6, 32, "", () -> GuiLook.catIconSize, v -> GuiLook.catIconSize = v, g),
+         boolRow("CATEGORIES Label", "The small heading above them", () -> GuiLook.catLabel, () -> GuiLook.catLabel = !GuiLook.catLabel, g),
+         intRow("Categories Start At", 20, 200, "", () -> GuiLook.catTop, v -> GuiLook.catTop = v, g),
+         boolRow("Logo And Name", "The brand at the top left", () -> GuiLook.showBrand, () -> GuiLook.showBrand = !GuiLook.showBrand, g),
+         intRow("Logo Size", 8, 48, "", () -> GuiLook.logoSize, v -> GuiLook.logoSize = v, g),
+         autoRow("Logo Roundness", 0, 24, () -> GuiLook.logoRadius, v -> GuiLook.logoRadius = v, g),
+         intRow("Brand Box Roundness", 0, 20, "", () -> GuiLook.brandRadius, v -> GuiLook.brandRadius = v, g)
+      )));
+      s.add(new OptSection("Profile Card", "PROFILE", "The card with your head and the page buttons", VcIcons.PEOPLE, List.of(
+         intRow("Card Height", 30, 140, "", () -> GuiLook.profileHeight, v -> GuiLook.profileHeight = v, g),
+         intRow("Card Roundness", 0, 38, "", () -> GuiLook.profileRadius, v -> GuiLook.profileRadius = v, g),
+         intRow("Card Transparency", 0, 170, "%", () -> 0 + 170 - GuiLook.profileOpacity, v -> GuiLook.profileOpacity = 0 + 170 - v, g),
+         intRow("Card Border", 0, 300, "%", () -> GuiLook.profileBorder, v -> GuiLook.profileBorder = v, g),
+         this.colorRow("Card Color", "Profile card body", () -> GuiLook.profileColor, v -> GuiLook.profileColor = v, 0x10131A, true, g),
+         boolRow("Player Head", "Your skin's face", () -> GuiLook.playerHead, () -> GuiLook.playerHead = !GuiLook.playerHead, g),
+         boolRow("Player Name", "Your username", () -> GuiLook.playerName, () -> GuiLook.playerName = !GuiLook.playerName, g),
+         intRow("Page Button Size", 8, 24, "", () -> GuiLook.pageButtonSize, v -> GuiLook.pageButtonSize = v, g),
+         intRow("Page Button Roundness", 0, 12, "", () -> GuiLook.pageButtonRadius, v -> GuiLook.pageButtonRadius = v, g)
+      )));
+      s.add(new OptSection("Top Bar", "TOP BAR", "Title, search bar and the A-Z / Enabled buttons", VcIcons.SEARCH, List.of(
+         boolRow("Search Bar", "Show the search box", () -> GuiLook.showSearch, () -> GuiLook.showSearch = !GuiLook.showSearch, g),
+         zeroAutoRow("Search Width", 60, 400, () -> GuiLook.searchWidth, v -> GuiLook.searchWidth = v, g),
+         intRow("Search Height", 10, 40, "", () -> GuiLook.searchHeight, v -> GuiLook.searchHeight = v, g),
+         intRow("Search Roundness", 0, 20, "", () -> GuiLook.searchRadius, v -> GuiLook.searchRadius = v, g),
+         intRow("Search Transparency", 0, 150, "%", () -> 0 + 150 - GuiLook.searchOpacity, v -> GuiLook.searchOpacity = 0 + 150 - v, g),
+         intRow("Search Border", 0, 280, "%", () -> GuiLook.searchBorder, v -> GuiLook.searchBorder = v, g),
+         this.colorRow("Search Color", "Search box body", () -> GuiLook.searchColor, v -> GuiLook.searchColor = v, 0x14101C, true, g),
+         boolRow("A-Z And Enabled Buttons", "The sort and filter buttons", () -> GuiLook.showSortButtons, () -> GuiLook.showSortButtons = !GuiLook.showSortButtons, g),
+         intRow("Button Height", 10, 40, "", () -> GuiLook.chipHeight, v -> GuiLook.chipHeight = v, g),
+         intRow("Button Width", 4, 30, "", () -> GuiLook.buttonPadding, v -> GuiLook.buttonPadding = v, g),
+         intRow("Button Roundness", 0, 20, "", () -> GuiLook.buttonRadius, v -> GuiLook.buttonRadius = v, g),
+         intRow("Button Transparency", 0, 100, "%", () -> 0 + 100 - GuiLook.buttonOpacity, v -> GuiLook.buttonOpacity = 0 + 100 - v, g),
+         this.colorRow("Button Color", "Unselected buttons", () -> GuiLook.chipColor, v -> GuiLook.chipColor = v, 0x1C1724, true, g)
+      )));
+      s.add(new OptSection("Module Buttons", "MODULES", "Size, shape, colors, text and hover", VcIcons.BOXES, List.of(
+         zeroAutoRow("Button Height", 18, 120, () -> GuiLook.cardHeight, v -> GuiLook.cardHeight = v, g),
+         intRow("Spacing", 0, 40, "", () -> GuiLook.cardGap, v -> GuiLook.cardGap = v, g),
+         cycleRow("Columns", "How many side by side", new String[]{"Auto", "1", "2", "3", "4"}, () -> GuiLook.columns, v -> GuiLook.columns = v, g),
+         autoRow("Roundness", 0, 60, () -> GuiLook.cardRadius, v -> GuiLook.cardRadius = v, g),
+         intRow("Border Thickness", 0, 6, "", () -> GuiLook.cardBorder, v -> GuiLook.cardBorder = v, g),
+         intRow("Transparency", 0, 100, "%", () -> 0 + 100 - VoidCyanClient.guiCardOpacity, v -> VoidCyanClient.guiCardOpacity = 0 + 100 - v, g),
+         this.colorRow("Button Color", "Modules that are off", () -> GuiLook.cardColor, v -> GuiLook.cardColor = v, 0x161220, true, g),
+         this.colorRow("Enabled Button Color", "Modules that are on", () -> GuiLook.cardOnColor, v -> GuiLook.cardOnColor = v, 0x1E2A40, true, g),
+         cycleRow("Enabled Look", "How a turned-on module stands out", GuiLook.ENABLED_STYLES, () -> GuiLook.enabledStyle, v -> GuiLook.enabledStyle = v, g),
+         intRow("Hover Lift", 0, 12, "", () -> GuiLook.hoverLift, v -> GuiLook.hoverLift = v, g),
+         boolRow("Hover Glow", "A glow around the hovered module", () -> GuiLook.hoverGlow, () -> GuiLook.hoverGlow = !GuiLook.hoverGlow, g),
+         cycleRow("Hover Style", "The effect on the module under the mouse", GuiLook.HOVER_STYLES, () -> GuiLook.hoverStyle, v -> GuiLook.hoverStyle = v, g),
+         this.colorRow("Hover Color", "Color of the hover effect", () -> GuiLook.hoverColor, v -> GuiLook.hoverColor = v, GuiLook.hoverRgb(GuiLook.accent()), true, g),
+         boolRow("Descriptions", "The grey line under each name", () -> GuiLook.cardDescriptions, () -> GuiLook.cardDescriptions = !GuiLook.cardDescriptions, g),
+         boolRow("Colored Names When On", "Colored names for modules that are on", () -> GuiLook.accentNames, () -> GuiLook.accentNames = !GuiLook.accentNames, g),
+         cycleRow("Name Color When On", "Theme, your color, rainbow, gradient or flowing", GuiLook.NAME_ON_MODES, () -> GuiLook.nameOnMode, v -> {
+            GuiLook.nameOnMode = v;
+            GuiLook.accentNames = true;
+         }, g),
+         this.colorRow("Name On Color", "For Custom, Gradient and Flow", () -> GuiLook.nameOnColor, v -> {
+            GuiLook.nameOnColor = v & 0xFFFFFF;
+            if (GuiLook.nameOnMode == 0) GuiLook.nameOnMode = 1;
+            GuiLook.accentNames = true;
+         }, 0xFFD35A, false, g),
+         this.colorRow("Name On Color 2", "Second color for Gradient and Flow", () -> GuiLook.nameOnColor2, v -> GuiLook.nameOnColor2 = v & 0xFFFFFF, 0xFF5AD7, false, g),
+         intRow("Text Indent", 4, 40, "", () -> GuiLook.namePadding, v -> GuiLook.namePadding = v, g),
+         this.colorRow("Name Color", "Module names", () -> GuiLook.nameColor, v -> GuiLook.nameColor = v, 0xFFFFFF, true, g),
+         intRow("Description Strength", 0, 100, "%", () -> GuiLook.descOpacity, v -> GuiLook.descOpacity = v, g),
+         this.colorRow("Description Color", "The line under each name", () -> GuiLook.descColor, v -> GuiLook.descColor = v, 0xFFFFFF, true, g),
+         boolRow("Settings Arrow", "The arrow on the right", () -> GuiLook.showChevron, () -> GuiLook.showChevron = !GuiLook.showChevron, g),
+         intRow("Panel Roundness", 0, 40, "", () -> GuiLook.contentRadius, v -> GuiLook.contentRadius = v, g),
+         intRow("Panel Transparency", 0, 180, "%", () -> 0 + 180 - GuiLook.contentOpacity, v -> GuiLook.contentOpacity = 0 + 180 - v, g),
+         this.colorRow("Panel Color", "Behind the module list", () -> GuiLook.contentColor, v -> GuiLook.contentColor = v, 0x100C18, true, g)
+      )));
+      s.add(new OptSection("Toggles", "TOGGLES", "Style, size, roundness, knob and colors", VcIcons.POWER, List.of(
+         cycleRow("Toggle Style", "Pill, square, checkbox or radio", GuiLook.TOGGLE_STYLES, () -> GuiLook.toggleStyle, v -> GuiLook.toggleStyle = v, g),
+         intRow("Overall Size", 40, 250, "%", () -> GuiLook.toggleScale, v -> GuiLook.toggleScale = v, g),
+         intRow("Toggle Width", 12, 100, "", () -> GuiLook.toggleWidth, v -> GuiLook.toggleWidth = v, g),
+         intRow("Toggle Height", 6, 40, "", () -> GuiLook.toggleHeight, v -> GuiLook.toggleHeight = v, g),
+         autoRow("Toggle Roundness", 0, 20, () -> GuiLook.toggleRadius, v -> GuiLook.toggleRadius = v, g),
+         intRow("Knob Size", 20, 100, "%", () -> GuiLook.knobSize, v -> GuiLook.knobSize = v, g),
+         this.colorRow("On Color", "Track when on", () -> GuiLook.toggleOnColor, v -> GuiLook.toggleOnColor = v, 0x3FD7E6, true, g),
+         this.colorRow("Off Color", "Track when off", () -> GuiLook.toggleOffColor, v -> GuiLook.toggleOffColor = v, 0x232630, true, g),
+         this.colorRow("Knob Color", "The sliding knob", () -> GuiLook.knobColor, v -> GuiLook.knobColor = v, 0xF5F2F8, true, g)
+      )));
+      s.add(new OptSection("Scrollbar & Motion", "EXTRAS", "Scrollbar look and the open animation", VcIcons.BOUNCE, List.of(
+         intRow("Scrollbar Width", 1, 14, "", () -> GuiLook.scrollbarWidth, v -> GuiLook.scrollbarWidth = v, g),
+         autoRow("Scrollbar Roundness", 0, 7, () -> GuiLook.scrollbarRadius, v -> GuiLook.scrollbarRadius = v, g),
+         intRow("Scrollbar Transparency", 0, 130, "%", () -> 0 + 130 - GuiLook.scrollbarOpacity, v -> GuiLook.scrollbarOpacity = 0 + 130 - v, g),
+         this.colorRow("Scrollbar Color", "The scroll thumb", () -> GuiLook.scrollbarColor, v -> GuiLook.scrollbarColor = v, 0xFFFFFF, true, g),
+         intRow("Open Animation", 0, 1000, " ms", () -> VoidCyanClient.guiAnimationDurationMs, v -> VoidCyanClient.guiAnimationDurationMs = v / 10 * 10, () -> {})
+      )));
+      // Module settings windows
+      s.add(new OptSection("Settings Windows: Colors", "WINDOWS", "Accent, background, text and controls", VcIcons.BRUSH, List.of(
+         cycleRow("Accent", "Theme color, custom or rainbow", SettingsStyle.ACCENT_MODES, () -> SettingsStyle.accentMode, v -> SettingsStyle.accentMode = v, w),
+         this.colorRow("Accent Color", "Used when Accent is Custom", () -> SettingsStyle.accentColor, v -> SettingsStyle.accentColor = v, 0x5AA9FF, false, w),
+         intRow("Rainbow Speed", 1, 20, "", () -> SettingsStyle.rainbowSpeed, v -> SettingsStyle.rainbowSpeed = v, w),
+         this.colorRow("Background", "Window body", () -> SettingsStyle.bgColor, v -> SettingsStyle.bgColor = v, 0x111216, false, w),
+         intRow("Background Transparency", 20, 100, "%", () -> 20 + 100 - SettingsStyle.bgOpacity, v -> SettingsStyle.bgOpacity = 20 + 100 - v, w),
+         this.colorRow("Text", "Labels and values", () -> SettingsStyle.textColor, v -> SettingsStyle.textColor = v, 0xE8EAF0, false, w),
+         this.colorRow("Secondary Text", "Descriptions and hints", () -> SettingsStyle.mutedColor, v -> SettingsStyle.mutedColor = v, 0x7D8392, false, w),
+         this.colorRow("Switch & Slider Track", "Empty part of switches and sliders", () -> SettingsStyle.trackColor, v -> SettingsStyle.trackColor = v, 0x2A2D36, false, w),
+         this.colorRow("Knobs", "Switch and slider knobs", () -> SettingsStyle.knobColor, v -> SettingsStyle.knobColor = v, 0xF4F5F8, false, w),
+         this.colorRow("Outline", "Window edge", () -> SettingsStyle.outlineColor, v -> SettingsStyle.outlineColor = v, 0xFFFFFF, false, w),
+         intRow("Outline Transparency", 0, 100, "%", () -> 0 + 100 - SettingsStyle.outlineOpacity, v -> SettingsStyle.outlineOpacity = 0 + 100 - v, w),
+         intRow("Divider Strength", 0, 30, "%", () -> SettingsStyle.dividerOpacity, v -> SettingsStyle.dividerOpacity = v, w),
+         intRow("Hover Strength", 0, 30, "%", () -> SettingsStyle.hoverStrength, v -> SettingsStyle.hoverStrength = v, w),
+         this.colorRow("Backdrop", "Behind the window", () -> SettingsStyle.backdropColor, v -> SettingsStyle.backdropColor = v, 0x05060A, false, w),
+         intRow("Backdrop Dim", 0, 95, "%", () -> SettingsStyle.backdropDim, v -> SettingsStyle.backdropDim = v, w)
+      )));
+      s.add(new OptSection("Settings Windows: Shape", "WINDOWS", "Size, corners, rows and glow", VcIcons.WINDOW, List.of(
+         intRow("Size", 40, 150, "% (snaps for sharp text)", () -> SettingsStyle.size, v -> SettingsStyle.size = v, w),
+         intRow("Width", 260, 560, "", () -> SettingsStyle.windowWidth, v -> SettingsStyle.windowWidth = v, w),
+         intRow("Max Height", 40, 100, "% of screen", () -> SettingsStyle.maxHeight, v -> SettingsStyle.maxHeight = v, w),
+         cycleRow("Position", "Where the window sits", SettingsStyle.POSITIONS, () -> SettingsStyle.position, v -> SettingsStyle.position = v, w),
+         intRow("Window Corners", 0, 24, "", () -> SettingsStyle.windowRadius, v -> SettingsStyle.windowRadius = v, w),
+         intRow("Control Corners", 0, 9, "", () -> SettingsStyle.controlRadius, v -> SettingsStyle.controlRadius = v, w),
+         intRow("Shadow", 0, 100, "%", () -> SettingsStyle.shadow, v -> SettingsStyle.shadow = v, w),
+         boolRow("Outline", "A thin edge around the window", () -> SettingsStyle.outline, () -> SettingsStyle.outline = !SettingsStyle.outline, w),
+         boolRow("Accent Line", "Accent strip along the top", () -> SettingsStyle.accentLine, () -> SettingsStyle.accentLine = !SettingsStyle.accentLine, w),
+         boolRow("Accent Glow", "Accent halo around the window", () -> SettingsStyle.accentGlow, () -> SettingsStyle.accentGlow = !SettingsStyle.accentGlow, w),
+         cycleRow("Density", "Row height", SettingsStyle.DENSITIES, () -> SettingsStyle.density, v -> SettingsStyle.density = v, w),
+         cycleRow("Row Style", "Lines, cards, plain, zebra or boxed", SettingsStyle.ROW_STYLES, () -> SettingsStyle.rowStyle, v -> SettingsStyle.rowStyle = v, w),
+         boolRow("Descriptions", "Help text under some settings", () -> SettingsStyle.rowDescriptions, () -> SettingsStyle.rowDescriptions = !SettingsStyle.rowDescriptions, w),
+         boolRow("Click Anywhere To Toggle", "Off: only the switch flips it", () -> SettingsStyle.rowClickToggles, () -> SettingsStyle.rowClickToggles = !SettingsStyle.rowClickToggles, w)
+      )));
+      s.add(new OptSection("Settings Windows: Controls & Text", "WINDOWS", "Switches, sliders, dropdowns, labels and header", VcIcons.POWER, List.of(
+         cycleRow("Toggle Style", "Six switch styles", SettingsStyle.TOGGLE_STYLES, () -> SettingsStyle.toggleStyle, v -> SettingsStyle.toggleStyle = v, w),
+         cycleRow("Slider Style", "Line, thick, bar, thin or stepped", SettingsStyle.SLIDER_STYLES, () -> SettingsStyle.sliderStyle, v -> SettingsStyle.sliderStyle = v, w),
+         cycleRow("Slider Knob", "Circle, square, ring or capsule", SettingsStyle.KNOB_STYLES, () -> SettingsStyle.knobStyle, v -> SettingsStyle.knobStyle = v, w),
+         cycleRow("Slider Value", "Plain, badge, accent or hidden", SettingsStyle.VALUE_STYLES, () -> SettingsStyle.valueStyle, v -> SettingsStyle.valueStyle = v, w),
+         intRow("Segmented Choices Up To", 0, 6, "", () -> SettingsStyle.segmentMax, v -> SettingsStyle.segmentMax = v, w),
+         intRow("Dropdown Width", 100, 240, "", () -> SettingsStyle.dropdownWidth, v -> SettingsStyle.dropdownWidth = v, w),
+         boolRow("Show Hex Codes", "#RRGGBB next to colors", () -> SettingsStyle.showHex, () -> SettingsStyle.showHex = !SettingsStyle.showHex, w),
+         cycleRow("Label Case", "Normal, UPPERCASE or lowercase", SettingsStyle.LABEL_CASES, () -> SettingsStyle.labelCase, v -> SettingsStyle.labelCase = v, w),
+         boolRow("Bold Labels", "Heavier setting names", () -> SettingsStyle.boldLabels, () -> SettingsStyle.boldLabels = !SettingsStyle.boldLabels, w),
+         boolRow("Text Shadow", "Shadow under the text", () -> SettingsStyle.textShadow, () -> SettingsStyle.textShadow = !SettingsStyle.textShadow, w),
+         cycleRow("Title", "Left or centered", SettingsStyle.ALIGNS, () -> SettingsStyle.titleAlign, v -> SettingsStyle.titleAlign = v, w),
+         boolRow("Large Title", "Bigger window title", () -> SettingsStyle.largeTitle, () -> SettingsStyle.largeTitle = !SettingsStyle.largeTitle, w),
+         boolRow("Title Icon", "Gear badge before the title", () -> SettingsStyle.titleIcon, () -> SettingsStyle.titleIcon = !SettingsStyle.titleIcon, w),
+         boolRow("Module Description", "Summary under the title", () -> SettingsStyle.moduleDescription, () -> SettingsStyle.moduleDescription = !SettingsStyle.moduleDescription, w),
+         boolRow("Header Line", "Line under the header", () -> SettingsStyle.headerLine, () -> SettingsStyle.headerLine = !SettingsStyle.headerLine, w),
+         boolRow("Close Button", "The X in the corner", () -> SettingsStyle.closeButton, () -> SettingsStyle.closeButton = !SettingsStyle.closeButton, w),
+         boolRow("Style Button", "The brush that opens the editor", () -> SettingsStyle.styleButton, () -> SettingsStyle.styleButton = !SettingsStyle.styleButton, w),
+         boolRow("Footer", "The Esc hint at the bottom", () -> SettingsStyle.footer, () -> SettingsStyle.footer = !SettingsStyle.footer, w)
+      )));
+      s.add(new OptSection("Settings Windows: Motion", "WINDOWS", "Open animation, hover and scrolling", VcIcons.BOUNCE, List.of(
+         cycleRow("Open Animation", "Slide up, fade, zoom, slide in, drop or none", SettingsStyle.OPEN_ANIMS, () -> SettingsStyle.openAnim, v -> SettingsStyle.openAnim = v, w),
+         intRow("Animation Speed", 25, 300, "%", () -> SettingsStyle.animSpeed, v -> SettingsStyle.animSpeed = v, w),
+         boolRow("Rows Slide In", "Rows arrive one after another", () -> SettingsStyle.stagger, () -> SettingsStyle.stagger = !SettingsStyle.stagger, w),
+         boolRow("Hover Effects", "Rows light up under the mouse", () -> SettingsStyle.hoverEffects, () -> SettingsStyle.hoverEffects = !SettingsStyle.hoverEffects, w),
+         intRow("Scroll Smoothness", 5, 100, "", () -> SettingsStyle.scrollSmooth, v -> SettingsStyle.scrollSmooth = v, w),
+         boolRow("Fade At Edges", "Rows fade out at the top and bottom", () -> SettingsStyle.edgeFade, () -> SettingsStyle.edgeFade = !SettingsStyle.edgeFade, w),
+         cycleRow("Scrollbar", "Hidden, thin or wide", SettingsStyle.SCROLLBARS, () -> SettingsStyle.scrollbar, v -> SettingsStyle.scrollbar = v, w)
+      )));
+      s.addAll(this.altGuiSections("Cards GUI", "CARDS", VcIcons.BOXES, new CardsGuiScreen()));
+      s.addAll(this.altGuiSections("Standard Client GUI", "STANDARD", VcIcons.WINDOW, new StandardGuiScreen()));
+      return s;
+   }
+
+   private void stepTheme(int dir) {
+      int idx = 0;
+      for (int ti = 0; ti < VoidCyanClient.THEMES.length; ti++) {
+         if (VoidCyanClient.THEMES[ti].equalsIgnoreCase(VoidCyanClient.colorTheme)) {
+            idx = ti;
+            break;
+         }
+      }
+      idx = (idx + dir + VoidCyanClient.THEMES.length) % VoidCyanClient.THEMES.length;
+      VoidCyanClient.applyTheme(VoidCyanClient.THEMES[idx]);
+      this.colorPickerR = VoidCyanClient.primaryColorR;
+      this.colorPickerG = VoidCyanClient.primaryColorG;
+      this.colorPickerB = VoidCyanClient.primaryColorB;
+      this.updateThemeColors();
+   }
+
+   private void setSafeMode(boolean on) {
+      VoidCyanClient.safeModeEnabled = on;
+      if (on) {
+         VoidCyanClient.isHealthIndicatorsEnabled = false;
+         VoidCyanClient.isNameTagItemsEnabled = false;
+         VoidCyanClient.isTargetHudEnabled = false;
+      }
+      // Keep cached card toggle states in sync with the force-disabled flags.
+      for (ClickGuiScreen.ModuleInfo m : this.modules) {
+         if (m.name.equals("Health Indicators")) m.enabled = VoidCyanClient.isHealthIndicatorsEnabled;
+         else if (m.name.equals("Name Tag Items")) m.enabled = VoidCyanClient.isNameTagItemsEnabled;
+         else if (m.name.equals("Target HUD")) m.enabled = VoidCyanClient.isTargetHudEnabled;
+      }
+   }
+
+   /** The live main menu copy in Customizability > Main Menu. */
+   private static final MenuPreview MENU_PREVIEW = new MenuPreview();
+   private static final int MENU_PREVIEW_H = 150;
+
+   private static int menuPreviewHeight() {
+      return 4 + MENU_PREVIEW_H + 20;
+   }
+
+   private void drawMenuPreview(DrawContext context, int x, int y, int w, int mouseX, int mouseY, int a, boolean interactive) {
+      int ph = MENU_PREVIEW_H, pw = ph * 16 / 9;
+      if (pw > w - 20) {
+         pw = w - 20;
+         ph = pw * 9 / 16;
+      }
+      int px = x + (w - pw) / 2, py = y + 4;
+      GuiStyle.roundedRect(context, px - 3, py - 3, pw + 6, ph + 6, 6, (int)(a * 0.5F) << 24);
+      if (a > 30) MENU_PREVIEW.draw(context, px, py, pw, ph, interactive);
+      GuiStyle.roundedOutline(context, px - 1, py - 1, pw + 2, ph + 2, 3, (int)(a * 0.3F) << 24 | 0xFFFFFF);
+      com.voidcyan.client.menu.MainMenu.Action hov = interactive ? MENU_PREVIEW.hovered() : null;
+      String hint = hov != null ? hov.label : "Live preview - click it for full screen";
+      GuiStyle.textCentered(context, this.textRenderer, hint, x + w / 2, py + ph + 6, (int)(a * (hov != null ? 0.9F : 0.55F)) << 24 | (hov != null ? this.primaryColor & 0xFFFFFF : 0xFFFFFF));
+      if (interactive) this.optHits.add(new OptHit(px, py, pw, ph, () -> {
+         if (MENU_PREVIEW.click() != 1) MenuPreview.openFull(this);
+      }));
+   }
+
+   /** Customizability > GUI Styles: which GUI the preview shows, as an index into guiPreviewKinds(). */
+   private static int guiPreviewPick = 0;
+
+   /** Dev visual test: which GUI Customizability > GUI Styles shows. */
+   static void uiTestGuiPreviewPick(int i) {
+      guiPreviewPick = i;
+   }
+   private static final int GUI_PREVIEW_H = 150;
+   /** Theme last picked in GUI Styles for each GUI type, -1 = none. */
+   private static final int[] GUI_THEME = {-1, -1, -1, -1, -1, -1};
+
+   private static boolean classicKind(int k) {
+      return k == 0 || k == 1 || k == 3;
+   }
+
+   /** The GUIs GUI Styles can show: the classic one in use (Square, Cool or 3D), Orbit, Cards and Standard Client. */
+   private static int[] guiPreviewKinds() {
+      int t = VoidCyanClient.guiType;
+      return new int[]{t == 0 || t == 3 ? t : 1, 2, 4, 5};
+   }
+
+   private static int guiPreviewKind() {
+      int[] k = guiPreviewKinds();
+      return k[Math.floorMod(guiPreviewPick, k.length)];
+   }
+
+   private String guiThemeName() {
+      int k = guiPreviewKind();
+      if (classicKind(k)) return GuiLook.preset >= 0 ? GuiLook.PRESETS[GuiLook.preset] : "Custom";
+      String[] names = GuiPreview.editor(k).presets();
+      int i = GUI_THEME[k];
+      return i >= 0 && i < names.length ? names[i] : "Custom";
+   }
+
+   private void guiTheme(int step) {
+      int k = guiPreviewKind();
+      if (classicKind(k)) {
+         int n = GuiLook.PRESETS.length;
+         GuiLook.applyPreset(Math.floorMod((GuiLook.preset < 0 ? (step > 0 ? -1 : 0) : GuiLook.preset) + step, n));
+         return;
+      }
+      LookEditor ed = GuiPreview.editor(k);
+      int n = ed.presets().length;
+      if (n == 0) return;
+      int i = Math.floorMod((GUI_THEME[k] < 0 ? (step > 0 ? -1 : 0) : GUI_THEME[k]) + step, n);
+      ed.applyPreset(i);
+      GUI_THEME[k] = i;
+   }
+
+   private static int guiPreviewHeight() {
+      return 4 + 18 + 8 + GUI_PREVIEW_H + 20;
+   }
+
+   /** A row of GUI chips, then the chosen GUI live; click it for full screen. */
+   private void drawGuiPreview(DrawContext context, int x, int y, int w, int mouseX, int mouseY, int a, boolean interactive) {
+      int[] kinds = guiPreviewKinds();
+      int sel = Math.floorMod(guiPreviewPick, kinds.length), primary = this.primaryColor & 0xFFFFFF;
+      int gap = 6, ch = 18, total = -gap;
+      int[] cw = new int[kinds.length];
+      for (int i = 0; i < kinds.length; i++) {
+         cw[i] = this.textRenderer.getWidth(GuiPreview.name(kinds[i])) + (kinds[i] == VoidCyanClient.guiType ? 30 : 22);
+         total += cw[i] + gap;
+      }
+      int cx = x + Math.max(10, (w - total) / 2), cy = y + 4;
+      for (int i = 0; i < kinds.length; i++) {
+         boolean on = i == sel, hov = interactive && GuiStyle.inRect(mouseX, mouseY, cx, cy, cw[i], ch);
+         GuiStyle.roundedRect(context, cx, cy, cw[i], ch, 9, (int)(a * (on ? 0.85F : hov ? 0.22F : 0.12F)) << 24 | (on ? primary : 0xFFFFFF));
+         if (!on) GuiStyle.roundedOutline(context, cx, cy, cw[i], ch, 9, (int)(a * (hov ? 0.5F : 0.2F)) << 24 | 0xFFFFFF);
+         int tx = cx + 11;
+         if (kinds[i] == VoidCyanClient.guiType) {
+            // A dot on the GUI in use
+            GuiStyle.roundedRect(context, tx, cy + 7, 4, 4, 2, a << 24 | (on ? BaseSettingsScreen.onAccent(primary) & 0xFFFFFF : primary));
+            tx += 8;
+         }
+         GuiStyle.text(context, this.textRenderer, GuiPreview.name(kinds[i]), tx, cy + 5, a << 24 | (on ? BaseSettingsScreen.onAccent(primary) & 0xFFFFFF : 0xFFFFFF));
+         final int idx = i, kind = kinds[i];
+         if (interactive) this.optHits.add(new OptHit(cx, cy, cw[i], ch, () -> {
+            guiPreviewPick = idx;
+            GuiPreview.replay(kind);
+         }));
+         cx += cw[i] + gap;
+      }
+
+      int kind = kinds[sel], ph = GUI_PREVIEW_H, pw = ph * 16 / 9;
+      if (pw > w - 20) {
+         pw = w - 20;
+         ph = pw * 9 / 16;
+      }
+      int px = x + (w - pw) / 2, py = cy + ch + 8;
+      GuiStyle.roundedRect(context, px - 3, py - 3, pw + 6, ph + 6, 6, (int)(a * 0.5F) << 24);
+      if (a > 30) GuiPreview.draw(context, kind, px, py, pw, ph, interactive, 0.0F);
+      GuiStyle.roundedOutline(context, px - 1, py - 1, pw + 2, ph + 2, 3, (int)(a * 0.3F) << 24 | 0xFFFFFF);
+      String hint = (kind == VoidCyanClient.guiType ? "Your GUI, live" : GuiPreview.name(kind) + ", live") + " - click it for full screen";
+      GuiStyle.textCentered(context, this.textRenderer, hint, x + w / 2, py + ph + 6, (int)(a * 0.55F) << 24 | 0xFFFFFF);
+      if (interactive) this.optHits.add(new OptHit(px, py, pw, ph, () -> GuiPreview.openFull(this, kind)));
+   }
+
+   /** Font picker grid: five per row. */
+   private static final int FONT_COLS = 5;
+
+   private static int fontChipsHeight() {
+      return (ClientFonts.NAMES.length + FONT_COLS - 1) / FONT_COLS * 32 + 4;
+   }
+
+   /** One chip per font, its name written in that font; click to use it. */
+   private void drawFontChips(DrawContext context, int x, int y, int w, int mouseX, int mouseY, int a, boolean interactive) {
+      int n = ClientFonts.NAMES.length, gap = 6, cols = FONT_COLS;
+      int cw = (w - 20 - gap * (cols - 1)) / cols, ch = 26;
+      int primary = this.primaryColor & 0xFFFFFF;
+      for (int i = 0; i < n; i++) {
+         int cx = x + 10 + i % cols * (cw + gap), cy = y + 4 + i / cols * (ch + gap);
+         boolean sel = ClientFonts.font == i;
+         boolean hov = interactive && GuiStyle.inRect(mouseX, mouseY, cx, cy, cw, ch);
+         GuiStyle.roundedRect(context, cx, cy, cw, ch, 6, (int)(a * (sel ? 0.85F : hov ? 0.22F : 0.12F)) << 24 | (sel ? primary : 0xFFFFFF));
+         if (!sel) GuiStyle.roundedOutline(context, cx, cy, cw, ch, 6, (int)(a * (hov ? 0.5F : 0.2F)) << 24 | 0xFFFFFF);
+         Text label = ClientFonts.sampleFit(this.textRenderer, i, ClientFonts.NAMES[i], cw - 8);
+         int tw = this.textRenderer.getWidth(label);
+         context.drawTextWithShadow(this.textRenderer, label, cx + (cw - tw) / 2, cy + (ch - 8) / 2, a << 24 | 0xFFFFFF);
+         final int idx = i;
+         if (interactive) this.optHits.add(new OptHit(cx, cy, cw, ch, () -> ClientFonts.font = idx));
+      }
+   }
+
+   /** Big live swatch (opens the color picker) next to six quick presets. */
+   private void drawThemeSwatches(DrawContext context, int x, int y, int w, int mouseX, int mouseY, int a, boolean interactive) {
+      int pickW = (w - 20) / 2 - 4;
+      int px = x + 10, py = y + 4, ph = 58;
+      int picked = this.colorPickerR << 16 | this.colorPickerG << 8 | this.colorPickerB;
+      boolean hov = interactive && GuiStyle.inRect(mouseX, mouseY, px, py, pickW, ph);
+      GuiStyle.roundedRect(context, px, py, pickW, ph, 7, a << 24 | picked);
+      GuiStyle.roundedOutline(context, px, py, pickW, ph, 7, (int)(a * (hov ? 0.9F : 0.35F)) << 24 | 0xFFFFFF);
+      GuiStyle.textCentered(context, this.textRenderer, "Click to edit", px + pickW / 2, py + ph / 2 - 9, (int)(a * 0.9F) << 24 | 0xFFFFFF);
+      GuiStyle.textCentered(context, this.textRenderer, String.format("#%06X", picked), px + pickW / 2, py + ph / 2 + 3, (int)(a * 0.65F) << 24 | 0xFFFFFF);
+      if (interactive) this.optHits.add(new OptHit(px, py, pickW, ph, this::openThemePicker));
+      int sx = px + pickW + 8;
+      int sw = x + w - 10 - sx;
+      int chip = (sw - 5 * 6) / 6;
+      for (int i = 0; i < 6; i++) {
+         int pc = ColorPickerModal.PRESETS[i] & 0xFFFFFF;
+         int cx = sx + i * (chip + 6);
+         boolean ch = interactive && GuiStyle.inRect(mouseX, mouseY, cx, py, chip, ph);
+         int lift = ch ? 2 : 0;
+         GuiStyle.roundedRect(context, cx, py - lift, chip, ph, 6, a << 24 | pc);
+         if (pc == picked) GuiStyle.roundedOutline(context, cx - 1, py - lift - 1, chip + 2, ph + 2, 7, a << 24 | 0xFFFFFF);
+         else if (ch) GuiStyle.roundedOutline(context, cx, py - lift, chip, ph, 6, (int)(a * 0.6F) << 24 | 0xFFFFFF);
+         if (interactive) this.optHits.add(new OptHit(cx, py, chip, ph, () -> {
+            this.colorPickerR = pc >> 16 & 0xFF;
+            this.colorPickerG = pc >> 8 & 0xFF;
+            this.colorPickerB = pc & 0xFF;
+            VoidCyanClient.colorTheme = "Custom";
+            VoidCyanClient.primaryColorR = this.colorPickerR;
+            VoidCyanClient.primaryColorG = this.colorPickerG;
+            VoidCyanClient.primaryColorB = this.colorPickerB;
+            this.updateThemeColors();
+         }));
+      }
+   }
+
+   private void drawRowLabel(DrawContext context, String name, String desc, int x, int y, int w, int a) {
+      GuiStyle.text(context, this.textRenderer, name, x + 10, y + 9, a << 24 | 0xFFFFFF);
+      int nameW = this.textRenderer.getWidth(name);
+      context.getMatrices().pushMatrix();
+      context.getMatrices().translate(x + 16 + nameW, y + 10);
+      context.getMatrices().scale(0.75F, 0.75F);
+      GuiStyle.text(context, this.textRenderer, this.textRenderer.trimToWidth(desc, (int)Math.max(0, (w - 150 - nameW) / 0.75F)), 0, 0, (int)(a * 0.45F) << 24 | 0xFFFFFF);
+      context.getMatrices().popMatrix();
+   }
+
+   private void drawGuiTypeRow(DrawContext context, int x, int y, int w, int mouseX, int mouseY, int a, boolean interactive) {
+      this.drawRowLabel(context, "GUI Type", "Square, Cool, Orbit or 3D", x, y, w, a);
+      int bw = 120, bx = x + w - 10 - bw, by = y + 4;
+      boolean hov = interactive && GuiStyle.inRect(mouseX, mouseY, bx, by, bw, 18);
+      GuiStyle.roundedRect(context, bx, by, bw, 18, 6, (int)(a * (hov ? 0.4F : 0.25F)) << 24 | (this.primaryColor & 0xFFFFFF));
+      GuiStyle.roundedOutline(context, bx, by, bw, 18, 6, (int)(a * 0.5F) << 24 | (this.primaryColor & 0xFFFFFF));
+      GuiStyle.text(context, this.textRenderer, GuiTypeDropdown.TYPES[Math.max(0, Math.min(GuiTypeDropdown.TYPES.length - 1, VoidCyanClient.guiType))], bx + 8, by + 5, a << 24 | 0xFFFFFF);
+      GuiStyle.text(context, this.textRenderer, "▾", bx + bw - 14, by + 5, a << 24 | 0xFFFFFF);
+      GuiTypeDropdown.setButton(bx, by, bw, 18);
+      if (interactive) this.optHits.add(new OptHit(bx, by, bw, 18, GuiTypeDropdown::toggle));
+   }
+
+   private void drawEditKeyRow(DrawContext context, int x, int y, int w, int mouseX, int mouseY, int a, boolean interactive) {
+      this.drawRowLabel(context, "Edit GUI Key", "Opens the HUD editor", x, y, w, a);
+      String key = this.listeningForEditGuiKey ? "Press a key..." : com.voidcyan.client.module.KeyNames.name(VoidCyanClient.editGuiKey, "NONE");
+      int bw = Math.max(70, this.textRenderer.getWidth(key) + 18), bx = x + w - 10 - bw, by = y + 4;
+      boolean hov = interactive && GuiStyle.inRect(mouseX, mouseY, bx, by, bw, 18);
+      int primary = this.primaryColor & 0xFFFFFF;
+      GuiStyle.roundedRect(context, bx, by, bw, 18, 6, this.listeningForEditGuiKey ? (int)(a * 0.85F) << 24 | primary : (int)(a * (hov ? 0.4F : 0.25F)) << 24 | primary);
+      GuiStyle.roundedOutline(context, bx, by, bw, 18, 6, (int)(a * 0.5F) << 24 | primary);
+      GuiStyle.textCentered(context, this.textRenderer, key, bx + bw / 2, by + 5, a << 24 | 0xFFFFFF);
+      if (interactive) this.optHits.add(new OptHit(bx, by, bw, 18, () -> this.listeningForEditGuiKey = !this.listeningForEditGuiKey));
+   }
+
+   private void drawAtmosphereRow(DrawContext context, int x, int y, int w, int mouseX, int mouseY, int a, boolean interactive) {
+      GuiAtmosphere.drawPicker(context, this.textRenderer, x, y, w, interactive ? mouseX : -1000, interactive ? mouseY : -1000, a / 255.0F);
+      if (interactive) this.optHits.add(new OptHit(x, y, w, GuiAtmosphere.cardHeight(), () -> {
+         int res = GuiAtmosphere.clickPicker(this.textRenderer, this.optClickX, this.optClickY, this.optClickButton, x, y, w);
+         if (res == GuiAtmosphere.PICK_CURSOR_COLOR) {
+            this.clearTextFocus();
+            this.colorModal = new ColorPickerModal(
+               this.windowX + this.windowW / 2, this.windowY + this.windowH / 2, 0xFF000000 | GuiAtmosphere.cursorRgb(), "Cursor Light", "3D GUI",
+               argb -> {
+                  VoidCyanClient.guiCursorLightColor = argb & 0xFFFFFF;
+                  VoidCyanClient.saveConfig();
+               }
+            );
+         }
+      }, true));
+   }
+
+   /** Draws collapsible section cards from `cy` down and records their click areas; returns the y below the last card. */
+   private int renderSections(DrawContext context, int mouseX, int mouseY, int x, int cy, int w, float alpha, int top, int bottom, List<OptSection> secs) {
+      int primary = this.primaryColor & 0xFFFFFF;
+      int a = (int)(alpha * 255.0F);
+      this.optSectionHitStart = this.optHits.size();
+      for (int si = 0; si < secs.size(); si++) {
+         OptSection sec = secs.get(si);
+         final String key = sec.title();
+         boolean open = this.secOpen.getOrDefault(key, si == 0);
+         float target = open ? 1.0F : 0.0F;
+         float an = this.secAnim.getOrDefault(key, target);
+         an += (target - an) * (1.0F - (float)Math.pow(0.78, this.frameScale));
+         if (Math.abs(an - target) < 0.002F) an = target;
+         this.secAnim.put(key, an);
+         int contentH = 4;
+         for (OptRow r : sec.rows()) contentH += optRowH(r);
+         int shownH = Math.round(contentH * an);
+         int cardH = 32 + shownH;
+
+         // Card + header
+         boolean hHov = mouseY >= top && mouseY <= bottom && GuiStyle.inRect(mouseX, mouseY, x, cy, w, 32);
+         GuiStyle.roundedRect(context, x, cy, w, cardH, 7, (int)(a * 0.55F) << 24 | GuiStyle.pal(0x14101C));
+         GuiStyle.roundedOutline(context, x, cy, w, cardH, 7, (int)(a * (0.16F + 0.24F * an + (hHov ? 0.15F : 0.0F))) << 24 | primary);
+         if (hHov) GuiStyle.roundedRect(context, x + 1, cy + 1, w - 2, 30, 6, (int)(a * 0.06F) << 24 | 0xFFFFFF);
+         GuiStyle.roundedRect(context, x + 8, cy + 7, 18, 18, 5, (int)(a * (0.18F + 0.2F * an)) << 24 | primary);
+         GuiStyle.sidebarIcon(context, sec.icon(), x + 11, cy + 10, 12, a << 24 | (an > 0.5F ? 0xFFFFFF : primary));
+         GuiStyle.text(context, this.textRenderer, sec.title(), x + 33, cy + 7, a << 24 | 0xFFFFFF);
+         context.getMatrices().pushMatrix();
+         context.getMatrices().translate(x + 33, cy + 19);
+         context.getMatrices().scale(0.75F, 0.75F);
+         GuiStyle.text(context, this.textRenderer, sec.desc(), 0, 0, (int)(a * 0.5F) << 24 | 0xFFFFFF);
+         context.getMatrices().popMatrix();
+         int on = 0, toggles = 0;
+         for (OptRow r : sec.rows()) {
+            if (r instanceof OptToggle t) {
+               toggles++;
+               if (t.get().getAsBoolean()) on++;
+            }
+         }
+         String chev = an > 0.5F ? "▾" : "▸";
+         int rx = x + w - 12 - this.textRenderer.getWidth(chev);
+         GuiStyle.text(context, this.textRenderer, chev, rx, cy + 12, a << 24 | (hHov ? 0xFFFFFF : primary));
+         if (toggles > 0) {
+            String cnt = on + "/" + toggles;
+            rx -= this.textRenderer.getWidth(cnt) + 8;
+            GuiStyle.text(context, this.textRenderer, cnt, rx, cy + 12, (int)(a * (on > 0 ? 0.9F : 0.45F)) << 24 | (on > 0 ? primary : 0xFFFFFF));
+         }
+         int tagW = this.textRenderer.getWidth(sec.tag()) + 10;
+         rx -= tagW + 8;
+         GuiStyle.roundedRect(context, rx, cy + 9, tagW, 14, 7, (int)(a * 0.22F) << 24 | primary);
+         GuiStyle.textCentered(context, this.textRenderer, sec.tag(), rx + tagW / 2, cy + 12, (int)(a * 0.9F) << 24 | 0xFFFFFF);
+         if (cy + 32 >= top && cy <= bottom) this.optHits.add(new OptHit(x, Math.max(cy, top), w, Math.min(cy + 32, bottom) - Math.max(cy, top), () -> this.secOpen.put(key, !open)));
+
+         // Rows (slide open; clipped to the animated height)
+         if (shownH > 0) {
+            int clipTop = Math.max(top, cy + 32);
+            int clipBottom = Math.min(bottom, cy + 32 + shownH);
+            context.enableScissor(x, cy + 32, x + w, cy + 32 + shownH);
+            int ry = cy + 32;
+            float ra = Math.min(1.0F, an * 1.4F);
+            int rowA = (int)(a * ra);
+            for (OptRow r : sec.rows()) {
+               int rh = optRowH(r);
+               // Rows partly scrolled out stay usable; clicks outside the visible band are dropped in handleSectionsClick.
+               boolean visible = an > 0.98F && ry + rh > clipTop && ry < clipBottom;
+               if (ry + rh > clipTop - 40 && ry < clipBottom + 40) {
+                  this.renderOptRow(context, r, x + 6, ry, w - 12, rh, mouseX, mouseY, rowA, visible && mouseY >= clipTop && mouseY <= clipBottom);
+               }
+               ry += rh;
+            }
+            context.disableScissor();
+         }
+
+         cy += cardH + 8;
+      }
+
+      this.optClipTop = top;
+      this.optClipBottom = bottom;
+      return cy;
+   }
+
+   private void renderOptRow(DrawContext context, OptRow r, int x, int y, int w, int h, int mouseX, int mouseY, int a, boolean interactive) {
+      int primary = this.primaryColor & 0xFFFFFF;
+      boolean hov = interactive && GuiStyle.inRect(mouseX, mouseY, x, y, w, h);
+      if (hov && !(r instanceof OptMemory) && !(r instanceof OptCustom)) GuiStyle.roundedRect(context, x, y, w, h, 5, (int)(a * 0.06F) << 24 | 0xFFFFFF);
+      if (r instanceof OptToggle t) {
+         GuiStyle.text(context, this.textRenderer, t.name(), x + 10, y + 8, a << 24 | 0xFFFFFF);
+         int nameW = this.textRenderer.getWidth(t.name());
+         context.getMatrices().pushMatrix();
+         context.getMatrices().translate(x + 16 + nameW, y + 9);
+         context.getMatrices().scale(0.75F, 0.75F);
+         GuiStyle.text(context, this.textRenderer, this.textRenderer.trimToWidth(t.desc(), (int)((w - 70 - nameW) / 0.75F)), 0, 0, (int)(a * 0.45F) << 24 | 0xFFFFFF);
+         context.getMatrices().popMatrix();
+         boolean on = t.get().getAsBoolean();
+         GuiStyle.toggleSwitch(context, x + w - 46, y + 5, 36, 14, on, on ? 1.0F : 0.0F, primary, a / 255.0F);
+         if (interactive) this.optHits.add(new OptHit(x, y, w, h, () -> {
+            t.flip().run();
+            OptimizeManager.clearCache();
+         }));
+      } else if (r instanceof OptSlider s) {
+         String label = s.name() + ": ";
+         GuiStyle.text(context, this.textRenderer, label, x + 10, y + 4, a << 24 | 0xFFFFFF);
+         GuiStyle.text(context, this.textRenderer, s.value().get(), x + 10 + this.textRenderer.getWidth(label), y + 4, a << 24 | primary);
+         int tw = Math.min(280, w - 24);
+         boolean sHov = interactive && GuiStyle.inRect(mouseX, mouseY, x + 10, y + 14, tw, 14);
+         GuiStyle.slider(context, x + 10, y + 19, tw, (float)Math.max(0.0, Math.min(1.0, s.ratio().getAsDouble())), primary, a / 255.0F, sHov);
+         if (interactive) this.optSliderHits.add(new OptSliderHit(x + 10, y + 14, tw, s.set()));
+      } else if (r instanceof OptButton b) {
+         GuiStyle.text(context, this.textRenderer, b.name(), x + 10, y + 9, a << 24 | 0xFFFFFF);
+         boolean status = !this.optStatus.isEmpty() && System.currentTimeMillis() - this.optStatusAt < 3000L;
+         String sub = status ? this.optStatus : b.desc();
+         context.getMatrices().pushMatrix();
+         context.getMatrices().translate(x + 16 + this.textRenderer.getWidth(b.name()), y + 10);
+         context.getMatrices().scale(0.75F, 0.75F);
+         GuiStyle.text(context, this.textRenderer, sub, 0, 0, (int)(a * (status ? 0.95F : 0.45F)) << 24 | (status ? 0x9AFFB0 : 0xFFFFFF));
+         context.getMatrices().popMatrix();
+         int bw = this.textRenderer.getWidth(b.label()) + 20;
+         int bx = x + w - 10 - bw;
+         boolean bHov = interactive && GuiStyle.inRect(mouseX, mouseY, bx, y + 4, bw, 18);
+         GuiStyle.roundedRect(context, bx, y + 4, bw, 18, 6, (int)(a * (bHov ? 0.85F : 0.55F)) << 24 | primary);
+         GuiStyle.textCentered(context, this.textRenderer, b.label(), bx + bw / 2, y + 9, a << 24 | 0xFFFFFF);
+         if (interactive) this.optHits.add(new OptHit(bx, y + 4, bw, 18, b.action()));
+      } else if (r instanceof OptMemory) {
+         long[] mem = OptimizeManager.memory();
+         float pct = mem[1] > 0 ? mem[0] / (float)mem[1] : 0.0F;
+         int col = pct < 0.6F ? 0x5BE37D : pct < 0.85F ? 0xF0C040 : 0xFF5050;
+         String txt = "RAM in use: " + mem[0] + " / " + mem[1] + " MB";
+         GuiStyle.text(context, this.textRenderer, txt, x + 10, y + 5, a << 24 | 0xFFFFFF);
+         String p = Math.round(pct * 100.0F) + "%";
+         GuiStyle.text(context, this.textRenderer, p, x + w - 10 - this.textRenderer.getWidth(p), y + 5, a << 24 | col);
+         int bw = w - 20;
+         GuiStyle.roundedRect(context, x + 10, y + 19, bw, 6, 3, (int)(a * 0.22F) << 24 | 0xFFFFFF);
+         GuiStyle.roundedRect(context, x + 10, y + 19, Math.max(6, Math.round(bw * Math.min(1.0F, pct))), 6, 3, a << 24 | col);
+      } else if (r instanceof OptCycle c) {
+         this.drawRowLabel(context, c.name(), c.desc(), x, y - 1, w, a);
+         String v = c.value().get();
+         int bw = Math.max(110, this.textRenderer.getWidth(v) + 34), bx = x + w - 10 - bw, by = y + 3;
+         boolean lh = interactive && GuiStyle.inRect(mouseX, mouseY, bx, by, 18, 18);
+         boolean rh = interactive && GuiStyle.inRect(mouseX, mouseY, bx + 18, by, bw - 18, 18);
+         GuiStyle.roundedRect(context, bx, by, bw, 18, 6, (int)(a * 0.25F) << 24 | primary);
+         GuiStyle.roundedOutline(context, bx, by, bw, 18, 6, (int)(a * 0.5F) << 24 | primary);
+         GuiStyle.text(context, this.textRenderer, "‹", bx + 6, by + 5, (int)(a * (lh ? 1.0F : 0.6F)) << 24 | 0xFFFFFF);
+         GuiStyle.text(context, this.textRenderer, "›", bx + bw - 10, by + 5, (int)(a * (rh ? 1.0F : 0.6F)) << 24 | 0xFFFFFF);
+         GuiStyle.textCentered(context, this.textRenderer, v, bx + bw / 2, by + 5, a << 24 | 0xFFFFFF);
+         if (interactive) {
+            this.optHits.add(new OptHit(bx, by, 18, 18, c.prev()));
+            this.optHits.add(new OptHit(bx + 18, by, bw - 18, 18, c.next()));
+         }
+      } else if (r instanceof OptCustom c) {
+         c.draw().draw(context, x, y, w, mouseX, mouseY, a, interactive);
+      }
+   }
+
+   /** Clicks for the Global Settings page and its sections; areas were recorded while drawing. */
+   private boolean handleSectionsClick(double mouseX, double mouseY, int button) {
+      boolean inBand = mouseY >= this.optClipTop && mouseY <= this.optClipBottom;
+      if (button == 0 && inBand) {
+         for (OptSliderHit s : this.optSliderHits) {
+            if (mouseX >= s.x() - 4 && mouseX <= s.x() + s.w() + 4 && mouseY >= s.y() && mouseY <= s.y() + 14) {
+               this.optDragSet = s.set();
+               this.optDragX = s.x();
+               this.optDragW = s.w();
+               this.draggingSlider = "optsec";
+               s.set().accept((mouseX - s.x()) / Math.max(1, s.w()));
+               this.saveOnRelease = true;
+               return true;
+            }
+         }
+      }
+
+      this.optClickX = mouseX;
+      this.optClickY = mouseY;
+      this.optClickButton = button;
+      for (int i = 0; i < this.optHits.size(); i++) {
+         OptHit h = this.optHits.get(i);
+         if (button != 0 && !h.anyButton()) continue;
+         if (i >= this.optSectionHitStart && !inBand) continue;
+         if (GuiStyle.inRect(mouseX, mouseY, h.x(), h.y(), h.w(), h.h())) {
+            h.action().run();
+            OptimizeManager.clearCache();
+            VoidCyanClient.saveConfig();
+            return true;
+         }
       }
 
       return false;
-   }
-
-   private boolean handleFriendsClick(double mouseX, double mouseY, int x, int y, int width) {
-      int settingsY = y + 20;
-      if (mouseX >= x + 140 && mouseX <= x + 170 && mouseY >= settingsY && mouseY <= settingsY + 12) {
-         VoidCyanClient.isFriendGreenNameTagsEnabled = !VoidCyanClient.isFriendGreenNameTagsEnabled;
-         VoidCyanClient.saveConfig();
-         return true;
-      } else {
-         int searchY = y + 45;
-         if (mouseX >= x && mouseX <= x + width - 70 && mouseY >= searchY && mouseY <= searchY + 30) {
-            this.isFriendSearchFocused = true;
-            this.textCursor = this.searchInput.length();
-            return true;
-         } else {
-            this.isFriendSearchFocused = false;
-            if (mouseX >= x + width - 60 && mouseX <= x + width - 10 && mouseY >= searchY && mouseY <= searchY + 30) {
-               if (!this.searchInput.trim().isEmpty()) {
-                  ClickGuiScreen.Friend newFriend = new ClickGuiScreen.Friend(this.searchInput.trim());
-                  this.friends.add(newFriend);
-                  VoidCyanClient.friends.add(newFriend.name);
-                  VoidCyanClient.saveConfig();
-                  this.searchInput = "";
-               }
-
-               return true;
-            } else {
-               int friendY = searchY + 50;
-
-               for (int i = 0; i < this.friends.size(); i++) {
-                  if (mouseX >= x + width - 50 && mouseX <= x + width - 25 && mouseY >= friendY + 5 && mouseY <= friendY + 30) {
-                     VoidCyanClient.friends.remove(this.friends.get(i).name);
-                     this.friends.remove(i);
-                     VoidCyanClient.saveConfig();
-                     return true;
-                  }
-
-                  friendY += 45;
-               }
-
-               return false;
-            }
-         }
-      }
    }
 
    private boolean handleConfigClick(double mouseX, double mouseY, int x, int y, int width) {
@@ -5112,14 +7297,14 @@ public class ClickGuiScreen extends Screen {
 
    private void renderAnimatedStatsTab(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
       if (!(alpha <= 0.01F)) {
-         GuiStyle.text(context, this.textRenderer, "Statistics", x, y, (int)(alpha * 255.0F) << 24 | (VoidCyanClient.getPrimaryColor() & 0x00FFFFFF));
+         GuiStyle.text(context, this.textRenderer, "Statistics", x, y, (int)(alpha * 255.0F) << 24 | (GuiLook.accent() & 0x00FFFFFF));
          int off = Math.max(0, this.scrollOffset);
          int colAllTime = Math.max(x + 210, x + width - 220);
          int colSession = Math.max(colAllTime + 150, x + width - 80);
          int headerY = y + 24;
          int headerDrawY = headerY - off;
          int colLabel = x + 10;
-         context.drawTextWithShadow(this.textRenderer, Text.literal("All-Time"), colAllTime, headerDrawY, VoidCyanClient.getPrimaryColor());
+         context.drawTextWithShadow(this.textRenderer, Text.literal("All-Time"), colAllTime, headerDrawY, GuiLook.accent());
          context.drawTextWithShadow(this.textRenderer, Text.literal("Session"), colSession, headerDrawY, -5592406);
          context.fill(x + 8, headerDrawY + 14, x + width - 12, headerDrawY + 15, 1090519039);
          // Row values: [label, allTime (main), session (reference)]
@@ -5160,7 +7345,7 @@ public class ClickGuiScreen extends Screen {
                }
 
                context.drawTextWithShadow(this.textRenderer, Text.literal(rows[i][0]), colLabel, drawY + 6, -1);
-               context.drawTextWithShadow(this.textRenderer, Text.literal(rows[i][1]), colAllTime, drawY + 6, VoidCyanClient.getPrimaryColor());
+               context.drawTextWithShadow(this.textRenderer, Text.literal(rows[i][1]), colAllTime, drawY + 6, GuiLook.accent());
                context.drawTextWithShadow(this.textRenderer, Text.literal(rows[i][2]), colSession, drawY + 6, -5592406);
             }
 
@@ -5175,7 +7360,7 @@ public class ClickGuiScreen extends Screen {
          int streaksY = resetY + 40;
          int streaksTitleY = streaksY - off;
          if (streaksTitleY + 12 >= y) {
-            context.drawTextWithShadow(this.textRenderer, Text.literal("Login Streaks"), x + 10, streaksTitleY, VoidCyanClient.getPrimaryColor());
+            context.drawTextWithShadow(this.textRenderer, Text.literal("Login Streaks"), x + 10, streaksTitleY, GuiLook.accent());
          }
 
          int streaksHeaderY = streaksY + 25;
@@ -5210,7 +7395,7 @@ public class ClickGuiScreen extends Screen {
                   int textX = x + 15;
                   int textY = cardDrawY + 8;
                   String streakTitle = "Streak #" + streak.streakNumber + (streak.isActive ? " (Active)" : "") + (isExpanded ? " ▼" : " ►");
-                  context.drawTextWithShadow(this.textRenderer, Text.literal(streakTitle), textX, textY, VoidCyanClient.getPrimaryColor());
+                  context.drawTextWithShadow(this.textRenderer, Text.literal(streakTitle), textX, textY, GuiLook.accent());
                   String dateRange = streak.startDate.toString() + " → " + streak.endDate.toString();
                   context.drawTextWithShadow(this.textRenderer, Text.literal(dateRange), textX, textY + 14, -3355444);
                   String daysInfo = "Days: " + streak.daysCount + " | Playtime: " + StreakManager.formatPlaytime(streak.totalPlaytimeMs);
@@ -5220,7 +7405,7 @@ public class ClickGuiScreen extends Screen {
                      int statRowH = 16;
                      int labelX = textX;
                      int valueX = textX + 150;
-                     context.drawTextWithShadow(this.textRenderer, Text.literal("Stats Gained"), textX, statsStartY, VoidCyanClient.getPrimaryColor());
+                     context.drawTextWithShadow(this.textRenderer, Text.literal("Stats Gained"), textX, statsStartY, GuiLook.accent());
                      context.fill(x + 15, statsStartY + 12, x + width - 20, statsStartY + 13, 1090519039);
                      int statY = statsStartY + 18;
                      String[][] streakStats = new String[][]{
@@ -5327,7 +7512,7 @@ public class ClickGuiScreen extends Screen {
 
    private void renderAnimatedNotesTab(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
       if (!(alpha < 0.05F)) {
-         int primaryColor = VoidCyanClient.getPrimaryColor();
+         int primaryColor = GuiLook.accent();
          int fullAlpha = (int)(alpha * 255.0F) << 24;
          this.drawGlowText(context, "Notes", x, y, primaryColor, alpha);
          int btnX = x + width - 100;
@@ -5346,7 +7531,7 @@ public class ClickGuiScreen extends Screen {
 
    private void renderNotesList(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
       List<NoteManager.Note> notes = NoteManager.notes;
-      int primaryColor = VoidCyanClient.getPrimaryColor();
+      int primaryColor = GuiLook.accent();
       int cardH = 62;
       int cardGap = 8;
       int cols = Math.max(1, width / 200);
@@ -5407,7 +7592,7 @@ public class ClickGuiScreen extends Screen {
 
    private void renderNoteDetail(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
       NoteManager.Note note = NoteManager.notes.get(this.selectedNoteIndex);
-      int primaryColor = VoidCyanClient.getPrimaryColor();
+      int primaryColor = GuiLook.accent();
       int aInt = (int)(alpha * 255.0F);
       boolean backHov = mouseX >= x && mouseX <= x + 60 && mouseY >= y && mouseY <= y + 16;
       drawModernRoundedRect(context, x, y, 60, 16, 4, backHov ? 1627389951 : 822083583);
@@ -5611,41 +7796,53 @@ public class ClickGuiScreen extends Screen {
    }
 
    private void renderAnimatedExtrasTab(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
-      int primary = VoidCyanClient.getPrimaryColor();
-      int bw = width / this.extrasSubTabs.length;
-      for (int i = 0; i < this.extrasSubTabs.length; i++) {
-         boolean active = i == this.extrasSubTab;
+      int primary = GuiLook.accent();
+      if (this.extrasSubTab == 4) this.extrasSubTab = 0;
+      int bw = width / EXTRAS_SHOWN.length;
+      for (int i = 0; i < EXTRAS_SHOWN.length; i++) {
+         int sub = EXTRAS_SHOWN[i];
+         boolean active = sub == this.extrasSubTab;
          if (GuiStyle.square()) {
             boolean hov = GuiStyle.inRect(mouseX, mouseY, x + i * bw, y, bw - 4, 20);
             context.fill(x + i * bw, y, x + i * bw + bw - 4, y + 20, 0xFF000000 | (active ? 0x171B24 : hov ? 0x141821 : 0x0F1218));
             context.fill(x + i * bw, y + 19, x + i * bw + bw - 4, y + 20, 0xFF000000 | (active ? primary & 0xFFFFFF : 0x1D212B));
             if (active) context.fill(x + i * bw, y + 18, x + i * bw + bw - 4, y + 20, 0xFF000000 | (primary & 0xFFFFFF));
-            GuiStyle.textCentered(context, this.textRenderer, this.extrasSubTabs[i], x + i * bw + (bw - 4) / 2, y + 6, active ? 0xFFFFFFFF : hov ? 0xFFD5DAE4 : 0xFF7C8494);
+            GuiStyle.textCentered(context, this.textRenderer, this.extrasSubTabs[sub], x + i * bw + (bw - 4) / 2, y + 6, active ? 0xFFFFFFFF : hov ? 0xFFD5DAE4 : 0xFF7C8494);
             continue;
          }
 
          GuiStyle.roundedRect(context, x + i * bw, y, bw - 4, 20, 4, active ? 0xFF000000 | primary & 0xFFFFFF : 0x33FFFFFF);
-         GuiStyle.textCentered(context, this.textRenderer, this.extrasSubTabs[i], x + i * bw + (bw - 4) / 2, y + 6, active ? 0xFF000000 : 0xFFFFFFFF);
+         GuiStyle.textCentered(context, this.textRenderer, this.extrasSubTabs[sub], x + i * bw + (bw - 4) / 2, y + 6, active ? 0xFF000000 : 0xFFFFFFFF);
       }
 
       int subY = y + 28;
       context.enableScissor(x - 8, subY - 4, x + width + 8, this.windowY + this.windowH - 8);
       switch (this.extrasSubTab) {
          case 0 -> this.renderAnimatedCalculatorTab(context, mouseX, mouseY, x, subY, width, alpha);
-         case 1 -> this.renderAnimatedPlayerModelTab(context, mouseX, mouseY, x, subY, width, alpha);
-         case 2 -> this.renderAnimatedRecipesTab(context, mouseX, mouseY, x, subY, width, alpha);
-         case 3 -> this.renderAnimatedNotesTab(context, mouseX, mouseY, x, subY, width, alpha);
+         case 1 -> this.renderAnimatedFarmsTab(context, mouseX, mouseY, x, subY, width, alpha);
+         case 2 -> this.renderAnimatedPlayerModelTab(context, mouseX, mouseY, x, subY, width, alpha);
+         case 3 -> this.recipeViewer().render(context, this.textRenderer, x, subY, width, this.windowY + this.windowH - 10, mouseX, mouseY, alpha,
+            this.recipeSearch, this.isRecipeSearchFocused);
+         case 5 -> this.renderChessLauncher(context, mouseX, mouseY, x, subY, width, alpha);
+         case 6 -> this.renderArcadeLauncher(context, mouseX, mouseY, x, subY, width, alpha);
+         case 7 -> this.skinPanel().render(context, this.textRenderer, x, subY, width, this.windowY + this.windowH - 8, mouseX, mouseY, alpha);
       }
 
       context.disableScissor();
    }
 
-   private boolean handleExtrasClick(double mouseX, double mouseY, int x, int y, int width) {
-      int bw = width / this.extrasSubTabs.length;
-      if (mouseY >= y && mouseY <= y + 20) {
-         int i = (int)((mouseX - x) / bw);
-         if (i >= 0 && i < this.extrasSubTabs.length) {
+   private boolean handleExtrasClick(double mouseX, double mouseY, int x, int y, int width, int button) {
+      int bw = width / EXTRAS_SHOWN.length;
+      if (button == 0 && mouseY >= y && mouseY <= y + 20) {
+         int slot = (int)((mouseX - x) / bw);
+         if (mouseX >= x && slot >= 0 && slot < EXTRAS_SHOWN.length) {
+            int i = EXTRAS_SHOWN[slot];
             this.clearTextFocus();
+            if (i != this.extrasSubTab) {
+               // Each sub tab starts at the top instead of inheriting the last one's scroll
+               this.scrollOffset = 0;
+               this.targetScrollOffset = 0;
+            }
             this.extrasSubTab = i;
 
             return true;
@@ -5655,120 +7852,183 @@ public class ClickGuiScreen extends Screen {
       int subY = y + 28;
       return switch (this.extrasSubTab) {
          case 0 -> this.handleCalculatorClick(mouseX, mouseY, x, subY, width);
-         case 1 -> this.handlePlayerModelClick(mouseX, mouseY, x, subY, width);
-         case 2 -> this.handleRecipesClick(mouseX, mouseY, x, subY, width);
-         case 3 -> this.handleNotesClick(mouseX, mouseY, x, subY, width);
+         case 1 -> this.handleFarmsClick(mouseX, mouseY, x, subY, width);
+         case 2 -> this.handlePlayerModelClick(mouseX, mouseY, x, subY, width);
+         case 3 -> {
+            int r = this.recipeViewer().click(mouseX, mouseY, button);
+            this.isRecipeSearchFocused = r == RecipeViewer.FOCUS_SEARCH;
+            yield r != RecipeViewer.NONE;
+         }
+         case 5, 6 -> this.handleChessLauncherClick(mouseX, mouseY);
+         case 7 -> this.skinPanel().click(mouseX, mouseY);
          default -> false;
       };
    }
 
-   private List<com.voidcyan.client.util.RecipeIndex.Recipe> recipeMaking = List.of();
-   private List<ItemStack> recipeUses = List.of();
+   // ---- Extras > Arcade: Bee Dash launcher (shares the chess hit list) ----
 
-   private void selectRecipeItem(ItemStack stack) {
-      this.selectedRecipeItem = stack;
-      this.recipeMaking = com.voidcyan.client.util.RecipeIndex.making(stack.getItem());
-      List<ItemStack> uses = new ArrayList<>();
-      java.util.Set<Item> seen = new java.util.HashSet<>();
-      for (com.voidcyan.client.util.RecipeIndex.Recipe r : com.voidcyan.client.util.RecipeIndex.using(stack.getItem())) {
-         Item res = Registries.ITEM.get(net.minecraft.util.Identifier.of(r.result()));
-         if (res != Items.AIR && seen.add(res)) uses.add(new ItemStack(res));
+   private net.minecraft.item.ItemStack arcadeComb;
+
+   private void renderArcadeLauncher(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
+      this.chessHits.clear();
+      BeeDashScreen.ensureLoaded();
+      int a = (int)(alpha * 255.0F), primary = GuiLook.accent() & 0xFFFFFF;
+      int h = 166;
+      float time = (System.currentTimeMillis() % 1000000L) / 1000.0F;
+      GuiStyle.roundedRect(context, x, y, width, h, 12, (int)(a * 0.9F) << 24 | 0x0E111B);
+      // A live little run on the left: the zones you have reached take turns, flown by the bee you wear
+      int sx = x + 6, sy = y + 6, sw = Math.min(176, Math.max(120, width / 2 - 20)), sh = h - 12;
+      BeeDashScreen.drawPreview(context, sx, sy, sw, sh, time, alpha);
+      GuiStyle.roundedOutline(context, x, y, width, h, 12, (int)(a * 0.6F) << 24 | primary);
+      int tx = sx + sw + 14, lw = width - (tx - x) - 12;
+      var m = context.getMatrices();
+      m.pushMatrix();
+      m.translate(tx, y + 12);
+      m.scale(2.0F, 2.0F);
+      context.drawText(this.textRenderer, net.minecraft.text.Text.literal("BEE DASH").formatted(net.minecraft.util.Formatting.BOLD), 0, 0, a << 24 | 0xF4C430, true);
+      m.popMatrix();
+      GuiStyle.text(context, this.textRenderer, this.textRenderer.trimToWidth("Five zones, power-ups, missions and bee skins.", lw), tx, y + 33,
+         (int)(a * 0.7F) << 24 | 0xFFFFFF);
+      // Coins, best score and how far you have flown
+      if (this.arcadeComb == null) this.arcadeComb = new net.minecraft.item.ItemStack(net.minecraft.item.Items.HONEYCOMB);
+      int cy = y + 47;
+      m.pushMatrix();
+      m.translate(tx, cy - 2);
+      m.scale(0.75F, 0.75F);
+      context.drawItem(this.arcadeComb, 0, 0);
+      m.popMatrix();
+      String coins = String.valueOf(BeeDashScreen.coins);
+      GuiStyle.text(context, this.textRenderer, coins, tx + 14, cy + 1, a << 24 | 0xF4C430);
+      int bx = tx + 14 + this.textRenderer.getWidth(coins) + 10;
+      String bestS = "Best " + BeeDashScreen.best;
+      GuiStyle.text(context, this.textRenderer, bestS, bx, cy + 1, a << 24 | 0xFFFFFF);
+      int zx = bx + this.textRenderer.getWidth(bestS) + 10;
+      for (int i = 0; i < 5; i++) {
+         boolean reached = BeeDashScreen.furthest >= i;
+         int zc = BeeDashScreen.ZONE_ACCENT[i];
+         if (zx + i * 10 + 8 > tx + lw) break;
+         context.fill(zx + i * 10, cy, zx + i * 10 + 8, cy + 8, (reached ? a : (int)(a * 0.18F)) << 24 | zc);
+         if (!reached) GuiStyle.roundedOutline(context, zx + i * 10, cy, 8, 8, 1, (int)(a * 0.5F) << 24 | zc);
       }
-
-      this.recipeUses = uses;
+      GuiStyle.text(context, this.textRenderer, this.textRenderer.trimToWidth("Furthest: " + BeeDashScreen.zoneLabel(BeeDashScreen.furthest)
+         + "   Bees " + BeeDashScreen.skinCount() + "/9", lw), tx, cy + 14, (int)(a * 0.55F) << 24 | 0xFFFFFF);
+      // Missions
+      int my = y + 76;
+      GuiStyle.text(context, this.textRenderer, "Missions", tx, my, a << 24 | primary);
+      for (int i = 0; i < 3; i++) {
+         int ry = my + 13 + i * 15;
+         int prog = BeeDashScreen.missionProgress(i), target = BeeDashScreen.missionTarget(i);
+         String ps = prog + "/" + target;
+         int pw = this.textRenderer.getWidth(ps);
+         boolean done = prog >= target;
+         GuiStyle.text(context, this.textRenderer, this.textRenderer.trimToWidth(BeeDashScreen.missionText(i), lw - pw - 8), tx, ry,
+            (int)(a * 0.85F) << 24 | 0xFFFFFF);
+         GuiStyle.text(context, this.textRenderer, ps, tx + lw - pw, ry, (int)(a * 0.7F) << 24 | (done ? 0x7ED957 : 0xB8C0D0));
+         context.fill(tx, ry + 10, tx + lw, ry + 11, (int)(a * 0.12F) << 24 | 0xFFFFFF);
+         context.fill(tx, ry + 10, tx + Math.round(lw * Math.min(1.0F, prog / (float)Math.max(1, target))), ry + 11, a << 24 | 0x7ED957);
+      }
+      int bw = Math.min(96, (lw - 6) / 2);
+      this.chessButton(context, mouseX, mouseY, tx, y + h - 28, bw, "Play", true, a, primary, () -> this.client.setScreen(BeeDashScreen.play(this)));
+      this.chessButton(context, mouseX, mouseY, tx + bw + 6, y + h - 28, bw, "Hive", false, a, primary, () -> this.client.setScreen(BeeDashScreen.hive(this)));
+      y += h + 10;
+      GuiStyle.text(context, this.textRenderer, "Tip: /beedash opens it anywhere. Space, W, Up or click to fly; P pauses.", x + 2, y, (int)(a * 0.45F) << 24 | 0xFFFFFF);
    }
 
-   private void renderAnimatedRecipesTab(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
-      int primary = VoidCyanClient.getPrimaryColor();
-      GuiStyle.roundedBordered(context, x, y, width, 18, 4, 0xCC000000, this.isRecipeSearchFocused ? primary : 0x55FFFFFF);
-      String shown = this.recipeSearch.isEmpty() ? "Search item..." : this.recipeSearch;
-      GuiStyle.text(context, this.textRenderer, shown, x + 4, y + 5, this.recipeSearch.isEmpty() ? 0x88FFFFFF : 0xFFFFFFFF);
-      int gridY = y + 24;
-      int cols = Math.max(1, width / 20);
-      String q = this.recipeSearch.toLowerCase();
-      int i = 0;
+   // ---- Extras > Chess: a launcher card into the chess screen ----
 
-      for (Item item : Registries.ITEM) {
-         if (item == Items.AIR || !Registries.ITEM.getId(item).getPath().contains(q)) continue;
-         int gy = gridY + i / cols * 20;
-         if (gy > gridY + 80) break;
-         context.drawItem(new ItemStack(item), x + i % cols * 20, gy);
-         i++;
+   private final List<Object[]> chessHits = new ArrayList<>();
+
+   private void renderChessLauncher(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
+      this.chessHits.clear();
+      int a = (int)(alpha * 255.0F), primary = GuiLook.accent() & 0xFFFFFF;
+      int ts = com.voidcyan.client.chess.ChessPieces.size();
+      // Hero card: big knight, title, a few pieces fanned out
+      int h = 112;
+      context.drawTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED, com.voidcyan.client.cosmetic.CosmeticTextures.glow(), x - 20, y - 20, 0, 0, 200, h + 40,
+         64, 64, 64, 64, (int)(a * 0.35F) << 24 | primary);
+      GuiStyle.roundedRect(context, x, y, width, h, 12, (int)(a * 0.85F) << 24 | 0x0E111B);
+      context.fillGradient(x + 2, y + 2, x + width - 2, y + h / 2, (int)(a * 0.22F) << 24 | primary, 0x00000000 | primary);
+      GuiStyle.roundedOutline(context, x, y, width, h, 12, (int)(a * 0.6F) << 24 | primary);
+      int[] fan = {-com.voidcyan.client.chess.ChessGame.QUEEN, com.voidcyan.client.chess.ChessGame.ROOK, com.voidcyan.client.chess.ChessGame.KNIGHT};
+      for (int i = 0; i < fan.length; i++) {
+         int s = i == 2 ? 84 : 56, px = x + 4 + i * 28, py = y + h - s - 4 + (i == 2 ? 0 : 6);
+         context.drawTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED, com.voidcyan.client.chess.ChessPieces.of(fan[i]), px + 3, py + 3, 0, 0, s, s, ts, ts, ts, ts,
+            (int)(a * 0.4F) << 24);
+         context.drawTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED, com.voidcyan.client.chess.ChessPieces.of(fan[i]), px, py, 0, 0, s, s, ts, ts, ts, ts,
+            a << 24 | 0xFFFFFF);
       }
-
-      int infoY = gridY + 104;
-      if (!this.selectedRecipeItem.isEmpty()) {
-         context.drawItem(this.selectedRecipeItem, x, infoY);
-         GuiStyle.text(context, this.textRenderer, this.selectedRecipeItem.getName().getString(), x + 20, infoY + 4, primary);
-         GuiStyle.text(context, this.textRenderer, "Crafted from:", x, infoY + 22, 0xFFFFFFFF);
-         int ry = infoY + 34;
-         if (this.recipeMaking.isEmpty()) {
-            GuiStyle.text(context, this.textRenderer, "No recipe (drop / natural)", x, ry + 4, 0x88FFFFFF);
-            ry += 20;
+      int tx = x + 130;
+      context.getMatrices().pushMatrix();
+      context.getMatrices().translate(tx, y + 16);
+      context.getMatrices().scale(2.0F, 2.0F);
+      context.drawText(this.textRenderer, net.minecraft.text.Text.literal("CHESS").formatted(net.minecraft.util.Formatting.BOLD), 0, 0, a << 24 | 0xFFFFFF, true);
+      context.getMatrices().popMatrix();
+      GuiStyle.text(context, this.textRenderer, "Play friends online, five bots, and review", tx, y + 40, (int)(a * 0.75F) << 24 | 0xFFFFFF);
+      GuiStyle.text(context, this.textRenderer, "every move like on chess.com.", tx, y + 51, (int)(a * 0.75F) << 24 | 0xFFFFFF);
+      var g = com.voidcyan.client.chess.ChessNet.game;
+      int invites = com.voidcyan.client.chess.ChessNet.INVITES.size();
+      String line = g != null ? (g.over ? "Last game: " + g.endText : "Game in progress vs " + g.opponent) : invites > 0 ? invites + " challenge(s) waiting!" : "Ready when you are";
+      GuiStyle.text(context, this.textRenderer, this.textRenderer.trimToWidth(line, width - 140), tx, y + 70, a << 24 | (invites > 0 || g != null ? primary : 0x8C96AA));
+      if (g != null) this.chessButton(context, mouseX, mouseY, tx, y + 84, 150, "Continue game", true, a, primary, () -> this.client.setScreen(new ChessScreen(this)));
+      y += h + 10;
+      // Three big tiles
+      String[] titles = {"Play a Friend", "Play a Bot", "Saved Games"};
+      String[] subs = {"Challenge anyone with VoidCyan", "Pebble 400 to Wither 2000", com.voidcyan.client.chess.ChessArchive.games().size() + " games to review"};
+      int tw = (width - 16) / 3, th = 70;
+      for (int i = 0; i < 3; i++) {
+         final int tab = i;
+         int bx = x + i * (tw + 8);
+         boolean hov = GuiStyle.inRect(mouseX, mouseY, bx, y, tw, th);
+         int lift = hov ? 2 : 0;
+         if (hov) context.drawTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED, com.voidcyan.client.cosmetic.CosmeticTextures.glow(), bx - 12, y - 12, 0, 0, tw + 24, th + 24,
+            64, 64, 64, 64, (int)(a * 0.45F) << 24 | primary);
+         GuiStyle.roundedRect(context, bx, y - lift, tw, th, 10, (int)(a * 0.9F) << 24 | (hov ? 0x1A2030 : 0x131724));
+         GuiStyle.roundedOutline(context, bx, y - lift, tw, th, 10, (hov ? a : (int)(a * 0.3F)) << 24 | (hov ? primary : 0xFFFFFF));
+         int icon = 34;
+         if (i == 1) {
+            com.voidcyan.client.chess.ChessStyle.face(context, 1, bx + (tw - 28) / 2, y - lift + 8, 28);
+         } else {
+            int p = i == 0 ? com.voidcyan.client.chess.ChessGame.KING : -com.voidcyan.client.chess.ChessGame.ROOK;
+            context.drawTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED, com.voidcyan.client.chess.ChessPieces.of(p), bx + (tw - icon) / 2, y - lift + 4, 0, 0, icon, icon,
+               ts, ts, ts, ts, a << 24 | 0xFFFFFF);
          }
-
-         for (int k = 0; k < this.recipeMaking.size() && k < 3; k++) {
-            com.voidcyan.client.util.RecipeIndex.Recipe rc = this.recipeMaking.get(k);
-            GuiStyle.text(context, this.textRenderer, com.voidcyan.client.util.RecipeIndex.typeLabel(rc.type()), x, ry + 5, 0xFF000000 | (primary & 0xFFFFFF));
-            int ix = x + 62;
-            for (List<String> slot : rc.slots()) {
-               Item it = com.voidcyan.client.util.RecipeIndex.firstItem(slot);
-               if (it != Items.AIR) context.drawItem(new ItemStack(it), ix, ry);
-               ix += 18;
-            }
-
-            GuiStyle.text(context, this.textRenderer, "→ x" + rc.count(), ix + 2, ry + 5, 0xFFFFFFFF);
-            ry += 20;
+         GuiStyle.textCentered(context, this.textRenderer, titles[i], bx + tw / 2, y - lift + 42, a << 24 | 0xFFFFFF);
+         String sub = this.textRenderer.trimToWidth(subs[i], (int)((tw - 8) / 0.75F));
+         context.getMatrices().pushMatrix();
+         context.getMatrices().translate(bx + tw / 2.0F, y - lift + 55);
+         context.getMatrices().scale(0.75F, 0.75F);
+         context.drawText(this.textRenderer, sub, -this.textRenderer.getWidth(sub) / 2, 0, (int)(a * 0.6F) << 24 | 0xFFFFFF, false);
+         context.getMatrices().popMatrix();
+         if (i == 0 && invites > 0) {
+            GuiStyle.roundedRect(context, bx + tw - 18, y - lift + 6, 12, 12, 6, a << 24 | 0xFF4A4A);
+            GuiStyle.textCentered(context, this.textRenderer, String.valueOf(invites), bx + tw - 12, y - lift + 8, a << 24 | 0xFFFFFF);
          }
-
-         ry += 6;
-         GuiStyle.text(context, this.textRenderer, "Used in:", x, ry, 0xFFFFFFFF);
-         ry += 12;
-         int perRow = Math.max(1, width / 20);
-         for (int j = 0; j < this.recipeUses.size() && j < perRow * 2; j++) {
-            context.drawItem(this.recipeUses.get(j), x + j % perRow * 20, ry + j / perRow * 20);
-         }
-
-         int usedRows = Math.min(2, (this.recipeUses.size() + perRow - 1) / perRow);
-         ry += Math.max(1, usedRows) * 20 + 4;
-         String drops = com.voidcyan.client.util.ItemDrops.get(Registries.ITEM.getId(this.selectedRecipeItem.getItem()).getPath());
-         if (drops != null) {
-            GuiStyle.text(context, this.textRenderer, this.trimWithEllipsis("Dropped from: " + drops, width), x, ry, 0xFFFFFFFF);
-         }
+         this.chessHits.add(new Object[]{bx, y, tw, th, (Runnable)() -> this.client.setScreen(ChessScreen.onTab(this, tab))});
       }
+      y += th + 10;
+      GuiStyle.text(context, this.textRenderer, "Tip: /chess opens it anywhere, /chess <name> challenges someone.", x + 2, y, (int)(a * 0.45F) << 24 | 0xFFFFFF);
    }
 
-   private boolean handleRecipesClick(double mouseX, double mouseY, int x, int y, int width) {
-      if (mouseY >= y && mouseY <= y + 18 && mouseX >= x && mouseX <= x + width) {
-         this.isRecipeSearchFocused = true;
-         return true;
-      }
+   private void chessButton(DrawContext context, int mouseX, int mouseY, int x, int y, int w, String label, boolean accent, int a, int primary, Runnable action) {
+      boolean hov = GuiStyle.inRect(mouseX, mouseY, x, y, w, 20);
+      GuiStyle.roundedRect(context, x, y, w, 20, 7, a << 24 | (hov ? GuiStyle.blend(primary, 0xFFFFFF, 0.15F) : primary));
+      GuiStyle.textCentered(context, this.textRenderer, label, x + w / 2, y + 6, a << 24 | 0x0B0E16);
+      this.chessHits.add(new Object[]{x, y, w, 20, action});
+   }
 
-      this.isRecipeSearchFocused = false;
-      int gridY = y + 24;
-      int cols = Math.max(1, width / 20);
-      String q = this.recipeSearch.toLowerCase();
-      int i = 0;
-
-      for (Item item : Registries.ITEM) {
-         if (item == Items.AIR || !Registries.ITEM.getId(item).getPath().contains(q)) continue;
-         int gx = x + i % cols * 20;
-         int gy = gridY + i / cols * 20;
-         if (gy > gridY + 80) break;
-         if (mouseX >= gx && mouseX < gx + 18 && mouseY >= gy && mouseY < gy + 18) {
-            this.selectRecipeItem(new ItemStack(item));
+   private boolean handleChessLauncherClick(double mouseX, double mouseY) {
+      for (Object[] h : new ArrayList<>(this.chessHits)) {
+         if (GuiStyle.inRect(mouseX, mouseY, (int)h[0], (int)h[1], (int)h[2], (int)h[3])) {
+            ((Runnable)h[4]).run();
             return true;
          }
-
-         i++;
       }
-
       return false;
    }
 
    private void renderAnimatedCalculatorTab(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
       if (!(alpha < 0.05F)) {
-         int primaryColor = VoidCyanClient.getPrimaryColor();
+         int primaryColor = GuiLook.accent();
          int off = this.scrollOffset - 30;
          this.drawGlowText(context, "Calculator", x, y, primaryColor, alpha);
 
@@ -5890,6 +8150,141 @@ public class ClickGuiScreen extends Screen {
       }
    }
 
+   private void renderAnimatedFarmsTab(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
+      if (alpha < 0.05F) return;
+      int primary = GuiLook.accent();
+      int a = (int)(alpha * 255.0F) << 24;
+      this.drawGlowText(context, "Farm Calculator", x, y, primary, alpha);
+      int boxW = Math.min(400, width - 20);
+      int boxX = x + (width - boxW) / 2;
+
+      // Farm picker (one pill per farm type)
+      int pickY = y + 22;
+      int pillW = 90;
+      for (int i = 0; i < FARM_TYPES.length; i++) {
+         int px = boxX + i * (pillW + 6);
+         boolean active = i == this.farmType;
+         boolean hov = GuiStyle.inRect(mouseX, mouseY, px, pickY, pillW, 18);
+         if (GuiStyle.square()) {
+            context.fill(px, pickY, px + pillW, pickY + 18, a | (active ? primary & 0xFFFFFF : hov ? 0x323A4A : 0x1D212B));
+            if (!active) context.fill(px + 1, pickY + 1, px + pillW - 1, pickY + 17, a | 0x0D0F14);
+         } else {
+            drawModernRoundedRect(context, px, pickY, pillW, 18, 5, active ? 0xFF000000 | primary & 0xFFFFFF : hov ? 0x50FFFFFF : 0x33FFFFFF);
+         }
+         GuiStyle.textCentered(context, this.textRenderer, FARM_TYPES[i], px + pillW / 2, pickY + 5, active ? (GuiStyle.square() ? 0xFF0A0C10 : 0xFF000000) : 0xFFFFFFFF);
+      }
+
+      // Input rows: label on the left, box on the right
+      int rowY = pickY + 28;
+      int fieldX = boxX + boxW / 2;
+      int fieldW = boxW - boxW / 2;
+      for (int i = 0; i < BONE_FIELD_LABELS.length; i++) {
+         int fy = rowY + i * FARM_ROW_H;
+         context.drawTextWithShadow(this.textRenderer, Text.literal(BONE_FIELD_LABELS[i]), boxX, fy + 6, 0xFFC8CDD8);
+         boolean focused = this.farmFocus == i;
+         boolean hov = GuiStyle.inRect(mouseX, mouseY, fieldX, fy, fieldW, 20);
+         if (GuiStyle.square()) {
+            context.fill(fieldX, fy, fieldX + fieldW, fy + 20, a | (focused ? primary & 0xFFFFFF : hov ? 0x323A4A : 0x1D212B));
+            context.fill(fieldX + 1, fy + 1, fieldX + fieldW - 1, fy + 19, a | 0x0D0F14);
+         } else {
+            drawModernRoundedRect(context, fieldX, fy, fieldW, 20, 5, focused ? 1627389951 : hov ? 822083583 : 553648127);
+         }
+         String v = boneInputs[i];
+         context.drawTextWithShadow(this.textRenderer, Text.literal(v.isEmpty() ? "0" : v), fieldX + 6, fy + 6, v.isEmpty() ? 0x80FFFFFF : 0xFFFFFFFF);
+         if (focused && System.currentTimeMillis() / 500L % 2L == 0L) {
+            int cx = fieldX + 6 + this.textRenderer.getWidth(v.substring(0, Math.min(this.textCursor, v.length())));
+            context.fill(cx, fy + 4, cx + 1, fy + 16, 0xFFFFFFFF);
+         }
+      }
+
+      // Result card
+      long have = (long)parseFarmAmount(boneInputs[0]);
+      long ordered = (long)parseFarmAmount(boneInputs[1]);
+      double bonePrice = parseFarmAmount(boneInputs[2]);
+      double blockPrice = parseFarmAmount(boneInputs[3]);
+      long totalBones = have + ordered;
+      long blocks = totalBones / 3L; // 3 bones = 1 bone block
+      long leftover = totalBones % 3L;
+      double sell = blocks * blockPrice;
+      double cost = ordered * bonePrice;
+      double profit = sell - cost;
+
+      int cardY = rowY + BONE_FIELD_LABELS.length * FARM_ROW_H + 6;
+      int cardH = 74;
+      if (GuiStyle.square()) {
+         context.fill(boxX, cardY, boxX + boxW, cardY + cardH, a | 0x10131A);
+         context.fill(boxX, cardY, boxX + 3, cardY + cardH, a | (primary & 0xFFFFFF));
+      } else {
+         drawModernRoundedRect(context, boxX, cardY, boxW, cardH, 6, 1073741824 | primary & 16777215);
+      }
+      int tx = boxX + 10;
+      context.drawTextWithShadow(this.textRenderer, Text.literal("Total bones: " + String.format("%,d", totalBones)), tx, cardY + 8, 0xFFFFFFFF);
+      context.drawTextWithShadow(this.textRenderer, Text.literal("Bone blocks: " + String.format("%,d", blocks) + (leftover > 0 ? "  (+" + leftover + " bones left)" : "")), tx, cardY + 20, 0xFFFFFFFF);
+      context.drawTextWithShadow(this.textRenderer, Text.literal("Sell value: $" + formatFarmMoney(sell)), tx, cardY + 32, 0xFFFFFFFF);
+      context.drawTextWithShadow(this.textRenderer, Text.literal("Order cost: -$" + formatFarmMoney(cost)), tx, cardY + 44, 0xFFFFFFFF);
+      String profitText = "Profit: " + (profit < 0 ? "-$" : "$") + formatFarmMoney(Math.abs(profit));
+      context.drawTextWithShadow(this.textRenderer, Text.literal(profitText), tx, cardY + 58, profit < 0 ? 0xFFFF5555 : 0xFF55FF55);
+      String hint = "3 bones = 1 bone block  |  1.5k, 2m work";
+      context.drawTextWithShadow(this.textRenderer, Text.literal(hint), boxX, cardY + cardH + 8, 0xFF7C8494);
+   }
+
+   private boolean handleFarmsClick(double mouseX, double mouseY, int x, int y, int width) {
+      int boxW = Math.min(400, width - 20);
+      int boxX = x + (width - boxW) / 2;
+      int pickY = y + 22;
+      int pillW = 90;
+      for (int i = 0; i < FARM_TYPES.length; i++) {
+         if (GuiStyle.inRect(mouseX, mouseY, boxX + i * (pillW + 6), pickY, pillW, 18)) {
+            this.farmType = i;
+            return true;
+         }
+      }
+
+      int rowY = pickY + 28;
+      int fieldX = boxX + boxW / 2;
+      int fieldW = boxW - boxW / 2;
+      for (int i = 0; i < BONE_FIELD_LABELS.length; i++) {
+         if (GuiStyle.inRect(mouseX, mouseY, fieldX, rowY + i * FARM_ROW_H, fieldW, 20)) {
+            this.clearTextFocus();
+            this.farmFocus = i;
+            this.textCursor = boneInputs[i].length();
+            return true;
+         }
+      }
+
+      this.farmFocus = -1;
+      return false;
+   }
+
+   /** Parses "1,500", "$9.6k", "2m" or "1b"; anything unreadable counts as 0. */
+   private static double parseFarmAmount(String s) {
+      if (s == null) return 0.0;
+      String t = s.replace(",", "").replace("$", "").trim().toLowerCase();
+      if (t.isEmpty()) return 0.0;
+      double mult = 1.0;
+      char last = t.charAt(t.length() - 1);
+      if (last == 'k') mult = 1_000.0;
+      else if (last == 'm') mult = 1_000_000.0;
+      else if (last == 'b') mult = 1_000_000_000.0;
+      if (mult != 1.0) t = t.substring(0, t.length() - 1);
+      try {
+         return Math.max(0.0, Double.parseDouble(t) * mult);
+      } catch (NumberFormatException e) {
+         return 0.0;
+      }
+   }
+
+   /** Server-style short money: 950, 9.6K, 1.25M, 3B. */
+   private static String formatFarmMoney(double v) {
+      String suffix = "";
+      if (v >= 1e9) { v /= 1e9; suffix = "B"; }
+      else if (v >= 1e6) { v /= 1e6; suffix = "M"; }
+      else if (v >= 1e3) { v /= 1e3; suffix = "K"; }
+      String n = String.format(java.util.Locale.ROOT, "%.2f", v);
+      if (n.contains(".")) n = n.replaceAll("0+$", "").replaceAll("\\.$", "");
+      return n + suffix;
+   }
+
    private void handleCalculatorButton(String button) {
       switch (button) {
          case "C":
@@ -5974,7 +8369,7 @@ public class ClickGuiScreen extends Screen {
 
    private void renderAnimatedPlayerModelTab(DrawContext context, int mouseX, int mouseY, int x, int y, int width, float alpha) {
       if (alpha < 0.05F) return;
-      int primary = VoidCyanClient.getPrimaryColor();
+      int primary = GuiLook.accent();
       this.drawGlowText(context, "Player Model", x, y, primary, alpha);
 
       int cardY = y + 36 - this.scrollOffset;
@@ -6231,7 +8626,7 @@ public class ClickGuiScreen extends Screen {
                try {
                   Files.createDirectories(PlayerModelManager.MODEL_DIR);
                   Files.copy(Path.of(result), PlayerModelManager.TEXTURE_FILE, StandardCopyOption.REPLACE_EXISTING);
-                  MinecraftClient.getInstance().execute(PlayerModelManager::ensureTextureRegistered);
+                  MinecraftClient.getInstance().execute(PlayerModelManager::reloadTexture);
                   this.clickGuiPmStatus = "Texture imported";
                } catch (Exception e) {
                   this.clickGuiPmStatus = "Error: " + e.getMessage();
@@ -6264,15 +8659,6 @@ public class ClickGuiScreen extends Screen {
       }
    }
 
-   private static class Friend {
-      String name;
-      float animationProgress = 0.0F;
-
-      Friend(String name) {
-         this.name = name;
-      }
-   }
-
    public static class HudElement {
       public String name;
       public Supplier<Boolean> isEnabled;
@@ -6299,12 +8685,20 @@ public class ClickGuiScreen extends Screen {
       ) {
          this.name = name;
          this.isEnabled = isEnabled;
-         this.getX = getX;
+         // Alignment (HudAlign): drawn where the chosen side stays put; moving or resizing makes the current width the reference
+         com.voidcyan.client.module.HudAlign.register(name, getWidth);
+         this.getX = () -> com.voidcyan.client.module.HudAlign.x(name, getX.get(), getScale.get());
          this.getY = getY;
          this.getScale = getScale;
-         this.setX = setX;
+         this.setX = x -> {
+            setX.accept(x);
+            com.voidcyan.client.module.HudAlign.mark(name);
+         };
          this.setY = setY;
-         this.setScale = setScale;
+         this.setScale = v -> {
+            setScale.accept(v);
+            com.voidcyan.client.module.HudAlign.mark(name);
+         };
          this.getWidth = getWidth;
          this.getHeight = getHeight;
       }
@@ -6368,7 +8762,7 @@ public class ClickGuiScreen extends Screen {
          this.name = name;
          this.originalName = name;
          this.editableName = name.substring(0, name.lastIndexOf(46));
-         this.file = new File("screenshots", name);
+         this.file = new File(net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("screenshots").toFile(), name);
       }
 
       private File sizeOf;

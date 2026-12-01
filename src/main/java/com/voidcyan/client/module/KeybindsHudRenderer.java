@@ -20,20 +20,20 @@ public class KeybindsHudRenderer {
          TextRenderer tr = client.textRenderer;
          List<String> lines = new ArrayList<>();
          if (VoidCyanClient.freelookKey != -1) {
-            lines.add("FreeLook: " + getKeyName(VoidCyanClient.freelookKey));
+            lines.add("FreeLook: " + KeyNames.name(VoidCyanClient.freelookKey, "NONE"));
          }
 
          if (VoidCyanClient.zoomKey != -1) {
-            lines.add("Zoom: " + getKeyName(VoidCyanClient.zoomKey));
+            lines.add("Zoom: " + KeyNames.name(VoidCyanClient.zoomKey, "NONE"));
          }
 
          if (VoidCyanClient.stopwatchKey != -1) {
-            lines.add("Stopwatch: " + getKeyName(VoidCyanClient.stopwatchKey));
+            lines.add("Stopwatch: " + KeyNames.name(VoidCyanClient.stopwatchKey, "NONE"));
          }
 
          for (Entry<String, Integer> entry : VoidCyanClient.moduleKeybinds.entrySet()) {
             if (entry.getValue() != -1) {
-               lines.add(entry.getKey() + ": " + getKeyName(entry.getValue()));
+               lines.add(entry.getKey() + ": " + KeyNames.name(entry.getValue(), "NONE"));
             }
          }
 
@@ -66,51 +66,6 @@ public class KeybindsHudRenderer {
       }
    }
 
-   private static String getKeyName(int keyCode) {
-      if (keyCode == -1) {
-         return "NONE";
-      } else {
-         String name = GLFW.glfwGetKeyName(keyCode, 0);
-         if (name != null) {
-            return name.toUpperCase();
-         } else {
-            switch (keyCode) {
-               case 32:
-                  return "SPACE";
-               case 256:
-                  return "ESCAPE";
-               case 257:
-                  return "ENTER";
-               case 258:
-                  return "TAB";
-               case 259:
-                  return "BACKSPACE";
-               case 262:
-                  return "RIGHT";
-               case 263:
-                  return "LEFT";
-               case 264:
-                  return "DOWN";
-               case 265:
-                  return "UP";
-               case 340:
-                  return "LSHIFT";
-               case 341:
-                  return "LCTRL";
-               case 342:
-                  return "LALT";
-               case 344:
-                  return "RSHIFT";
-               case 345:
-                  return "RCTRL";
-               case 346:
-                  return "RALT";
-               default:
-                  return "KEY_" + keyCode;
-            }
-         }
-      }
-   }
 
    public static int getHudWidth() {
       return (int)(hudWidth * VoidCyanClient.keybindsHudScale);

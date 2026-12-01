@@ -26,6 +26,15 @@ public class MixinTotemDetect {
       at = {@At("HEAD")}
    )
    private void voidcyan$onEntityStatus(EntityStatusS2CPacket packet, CallbackInfo ci) {
+      // Status 3 = an entity died (sent to everyone nearby): used for kill detection
+      if (packet.getStatus() == 3) {
+         MinecraftClient mc3 = MinecraftClient.getInstance();
+         if (mc3.isOnThread() && mc3.world != null) {
+            com.voidcyan.client.module.KillTracker.onDeathStatus(packet.getEntity(mc3.world));
+            if (packet.getEntity(mc3.world) instanceof PlayerEntity dead) com.voidcyan.client.module.PopTags.onDeath(dead);
+         }
+         return;
+      }
       if (packet.getStatus() == 35) {
          MinecraftClient client = MinecraftClient.getInstance();
          if (!client.isOnThread()) {
@@ -38,14 +47,17 @@ public class MixinTotemDetect {
                if (lastTime != null && now - lastTime < 500L) {
                   return;
                }
+               if (lastPopTimes.size() > 64) lastPopTimes.values().removeIf(t -> now - t > 2000L);
                lastPopTimes.put(player.getUuid(), now);
 
                TargetHudRenderer.recordTotemPop(player);
+               com.voidcyan.client.module.PopTags.onPop(player);
                com.voidcyan.client.module.NameTagItemsRenderer.recordTotemPop(player.getUuid());
                boolean isSelf = player.getUuid().equals(client.player.getUuid());
                if (isSelf) {
                   VoidCyanClient.sessionPops++;
                   VoidCyanClient.allTimePops++;
+                  com.voidcyan.client.module.IslandHud.activity("Totem popped", VoidCyanClient.sessionPops + " this session", com.voidcyan.client.screen.VcIcons.SHIELD);
                   VoidCyanClient.saveConfig();
                }
 

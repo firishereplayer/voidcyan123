@@ -11,6 +11,7 @@ base {
 }
 
 loom {
+    accessWidenerPath = file("src/main/resources/voidcyan.accesswidener")
     mixin {
         useLegacyMixinAp = true
         defaultRefmapName = "voidcyan_client.refmap.json"
@@ -31,15 +32,10 @@ dependencies {
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
 
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
-    modImplementation "net.fabricmc:fabric-language-kotlin:${project.fabric_kotlin_version}"
 
-    implementation fileTree(dir: 'libs', include: ['*.jar'])
-}
-
-jar {
-    from("libs") {
-        into("META-INF/jars")
-    }
+    // Pure-Java decoders (no native code): jcodec for MP4/MOV video backgrounds, JLayer for MP3 alarm sounds
+    include(implementation("org.jcodec:jcodec:0.2.5"))
+    include(implementation("javazoom:jlayer:1.0.1"))
 }
 
 processResources {

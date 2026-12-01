@@ -71,23 +71,33 @@ public final class JumpEffectRenderer {
       BURSTS.removeIf(b -> (now - b.born) / 1000.0F > b.duration + RING_DELAY * (RINGS - 1) + 0.05F);
 
       for (Burst b : BURSTS) {
-         VertexConsumer vc = consumers.getBuffer(RenderLayers.entityTranslucent(EffectStyles.circle(b.style).texture()));
-         float age = (now - b.born) / 1000.0F;
-         float cr = (b.rgb >> 16 & 255) / 255.0F;
-         float cg = (b.rgb >> 8 & 255) / 255.0F;
-         float cb = (b.rgb & 255) / 255.0F;
-         for (int i = 0; i < RINGS; i++) {
-            float t = (age - i * RING_DELAY) / b.duration;
-            if (t <= 0.0F || t >= 1.0F) continue;
-            float ease = 1.0F - (1.0F - t) * (1.0F - t);
-            float half = b.size * 0.5F * (0.12F + 0.88F * ease);
-            float alpha = (float)Math.pow(1.0F - t, 1.4F) * Math.min(1.0F, t * 8.0F) * 0.95F;
-            matrices.push();
-            matrices.translate(b.x - cam.x, b.y - cam.y + 0.03 + i * 0.004, b.z - cam.z);
-            matrices.multiply(new Quaternionf().rotationY((i % 2 == 0 ? 1.0F : -1.0F) * t * 2.2F));
-            PlayerEffectRenderer.drawFlat(vc, matrices.peek().getPositionMatrix(), half, cr, cg, cb, alpha);
-            matrices.pop();
-         }
+         EffectStyles.Style st = EffectStyles.jump(b.style);
+         boolean glows = EffectStyles.jumpGlows(b.style);
+         // Neon rings: a soft translucent base so they read on bright ground, then an additive pass for the glow.
+         // Each pass finishes before the next buffer is taken: switching layers ends the previous buffer.
+         drawRings(b, consumers.getBuffer(RenderLayers.entityTranslucent(st.texture())), matrices, cam, now, glows ? 0.45F : 1.0F, false);
+         if (glows) drawRings(b, consumers.getBuffer(RenderLayers.eyes(st.texture())), matrices, cam, now, 1.0F, true);
+      }
+   }
+
+   private static void drawRings(Burst b, VertexConsumer vc, MatrixStack matrices, Vec3d cam, long now, float alphaScale, boolean additive) {
+      float age = (now - b.born) / 1000.0F;
+      float cr = (b.rgb >> 16 & 255) / 255.0F;
+      float cg = (b.rgb >> 8 & 255) / 255.0F;
+      float cb = (b.rgb & 255) / 255.0F;
+      for (int i = 0; i < RINGS; i++) {
+         float t = (age - i * RING_DELAY) / b.duration;
+         if (t <= 0.0F || t >= 1.0F) continue;
+         float ease = 1.0F - (1.0F - t) * (1.0F - t);
+         float half = b.size * 0.5F * (0.12F + 0.88F * ease);
+         float alpha = (float)Math.pow(1.0F - t, 1.4F) * Math.min(1.0F, t * 8.0F) * 0.95F * alphaScale;
+         // Additive blending ignores alpha, so fade by darkening the color instead.
+         float k = additive ? alpha : 1.0F;
+         matrices.push();
+         matrices.translate(b.x - cam.x, b.y - cam.y + 0.03 + i * 0.004 + (additive ? 0.002 : 0.0), b.z - cam.z);
+         matrices.multiply(new Quaternionf().rotationY((i % 2 == 0 ? 1.0F : -1.0F) * t * 2.2F));
+         PlayerEffectRenderer.drawFlat(vc, matrices.peek().getPositionMatrix(), half, cr * k, cg * k, cb * k, alpha);
+         matrices.pop();
       }
    }
 }

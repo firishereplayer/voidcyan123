@@ -38,12 +38,10 @@ import com.voidcyan.client.module.damagehearts.HeartRenderer;
 import com.voidcyan.client.module.indicator.AttackIndicator;
 import com.voidcyan.client.screen.AnimatedTexture;
 import com.voidcyan.client.screen.ClickGuiScreen;
-import com.voidcyan.client.screen.DropdownGuiScreen;
 import com.voidcyan.client.screen.EditHudScreen;
 import com.voidcyan.client.social.FriendManager;
 import com.voidcyan.client.util.AlarmSoundManager;
 import com.voidcyan.client.util.NameProtect;
-import com.voidcyan.client.util.NameProtectMappings;
 import com.voidcyan.client.util.NoteManager;
 import com.voidcyan.client.util.HudScale;
 import com.voidcyan.client.util.WaypointManager;
@@ -114,8 +112,6 @@ import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.decoration.ArmorStandEntity;
 import net.minecraft.entity.decoration.DisplayEntity;
 import net.minecraft.entity.decoration.EndCrystalEntity;
-import net.minecraft.entity.effect.StatusEffectInstance;
-import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.passive.AnimalEntity;
 import net.minecraft.entity.player.PlayerEntity;
@@ -144,11 +140,8 @@ public class VoidCyanClient implements ClientModInitializer {
    // Texture Studio live preview: render-state instance -> canvas texture. Weak keys so
    // states drop out once the deferred GUI entity pass has drawn them.
    private static boolean guiKeyWasDown = false;
-   private static boolean dropdownGuiKeyWasDown = false;
-   public static int guiProfile = 0;
    public static int guiBgOpacity = 128;
    public static String guiBackgroundImagePath = "";
-   public static boolean guiBgEnabled = false;
    public static boolean editGuiBgEnabled = false;
    public static boolean clickGuiBgEnabled = true;
    public static int primaryColorR = 0;
@@ -168,7 +161,9 @@ public class VoidCyanClient implements ClientModInitializer {
    private static long lastHudUpdateTime = 0L;
    private static boolean configDirty = false;
    private static String cachedFpsText = "FPS: --";
+   private static int cachedFps = -1;
    private static String cachedCoordsText = "XYZ: -- -- -- [-]";
+   private static String[] cachedCoordsParts = {"--", "--", "--", "-"};
    private static int cachedCoordsWidth = 130;
    public static boolean isInvHudEnabled = true;
    public static boolean invHudTransparent = false;
@@ -179,8 +174,8 @@ public class VoidCyanClient implements ClientModInitializer {
    public static boolean isCompassEnabled = false;
    public static boolean isTargetHudEnabled = false;
    public static boolean isStatsHudEnabled = true;
-   public static boolean isFreelookEnabled = true;
-   public static boolean isZoomEnabled = true;
+   public static boolean isFreelookEnabled = false;
+   public static boolean isZoomEnabled = false;
    public static int zoomKey = 67;
    public static boolean zoomActive = false;
    public static boolean zoomKeyWasPressed = false;
@@ -201,6 +196,14 @@ public class VoidCyanClient implements ClientModInitializer {
    public static boolean freelookActive = false;
    public static float freelookYaw = 0.0F;
    public static float freelookPitch = 0.0F;
+   public static boolean freelookAutoContainer = false;
+   public static boolean freelookAutoFollow = true;
+   /** 3D player models in menus (emotes, cosmetics) are seen a little from above instead of straight on. */
+   public static boolean tiltedGuis = false;
+   /** True while freelook was switched on automatically by an open container (switched off again when it closes). */
+   public static boolean freelookAuto = false;
+   public static float freelookAutoBaseYaw = 0.0F;
+   public static float freelookAutoBasePitch = 0.0F;
    public static Perspective preFreelookPerspective = Perspective.FIRST_PERSON;
    public static boolean isNickHiderEnabled = false;
    public static boolean isArmorStatusEnabled = false;
@@ -225,6 +228,18 @@ public class VoidCyanClient implements ClientModInitializer {
    public static int sessionAnchorsBlown = 0;
    public static int sessionAnchorsCharged = 0;
    public static long sessionPlayTimeTicks = 0L;
+   /** All-time stats sealed against hand edits (see StatsSeal); the seal is saved as statsSeal. */
+   private static final String[] SEALED_STATS = {
+      "allTimeKills", "allTimeDeaths", "allTimeCrystalDeaths", "allTimePops", "allTimeCrystalKills", "allTimeAnchorKills", "allTimeClicks", "allTimeHits", "allTimeDamage", "allTimeBlocksBroken", "allTimeBlocksPlaced", "allTimeCrystalsPlaced", "allTimeCrystalsBroken", "allTimeAnchorsPlaced", "allTimeAnchorsBlown", "allTimeAnchorsCharged", "allTimePlayTimeTicks"
+   };
+
+   /** The sealed stats as they appear in the config, one per line. */
+   private static String sealedStatsText(Properties props) {
+      StringBuilder sb = new StringBuilder();
+      for (String k : SEALED_STATS) sb.append(k).append('=').append(props.getProperty(k, "")).append('\n');
+      return sb.toString();
+   }
+
    public static int allTimeKills = 0;
    public static int allTimeDeaths = 0;
    public static int allTimeCrystalDeaths = 0;
@@ -276,7 +291,25 @@ public class VoidCyanClient implements ClientModInitializer {
    public static boolean attackIndicatorAllowNonLiving = false;
    public static boolean antiBot = true;
    public static boolean attackIndicatorAlwaysActive = true;
+   /** Attack Indicator: soft glow, red flash + pop on hits, lock-on / fade / glide animations. */
+   public static boolean attackIndicatorGlow = true;
+   public static boolean attackIndicatorHitFlash = true;
+   public static boolean attackIndicatorSmooth = true;
    public static String attackIndicatorStyle = "LEGACY";
+   /** Retired with the Attack Aura's "Player Aura" style (Attack Aura and Force Aura are separate modules); not saved. */
+   public static int attackAuraForce = 0;
+   public static float targetIndicatorLineThickness = 2.0F;
+   public static float targetIndicatorLineLength = 1.0F;
+   public static float targetIndicatorOpacity = 0.8F;
+   public static String targetIndicatorColorMode = "RAINBOW";
+   public static int targetIndicatorColor1 = 0xFF00F5FF;
+   public static int targetIndicatorColor2 = 0xFF9B51E0;
+   public static String targetIndicatorOrbType = "ORBS";
+   public static int amethystFloatCount = 5;
+   public static boolean amethystFloating = true;
+   public static int orbCount = 3;
+   public static boolean orbFloating = true;
+   public static String targetIndicatorPosition = "MIDDLE";
    public static boolean isAttackHudEnabled = false;
    public static int attackHudMode = 0;
    public static int attackHudSize = 32;
@@ -314,14 +347,15 @@ public class VoidCyanClient implements ClientModInitializer {
    public static boolean isViewModelEnabled = false;
    public static boolean isCustomFovEnabled = false;
    public static int customFov = 110;
-   public static boolean isMainHandViewModelEnabled = false;
-   public static boolean isOffHandViewModelEnabled = false;
+   public static boolean isMainHandViewModelEnabled = true;
+   public static boolean isOffHandViewModelEnabled = true;
    public static VoidCyanClient.ViewModelSettings mainHandGlobal = new VoidCyanClient.ViewModelSettings();
    public static VoidCyanClient.ViewModelSettings offHandGlobal = new VoidCyanClient.ViewModelSettings();
    public static Map<String, VoidCyanClient.ViewModelSettings> mainHandItemOverrides = new HashMap<>();
    public static Map<String, VoidCyanClient.ViewModelSettings> offHandItemOverrides = new HashMap<>();
    public static boolean isItemAnimationsEnabled = false;
    public static int itemAnimationMode = 0;
+   public static int itemAnimationSwingDuration = 100;
    public static float customSwingPitch = -20.0F;
    public static float customSwingYaw = -40.0F;
    public static float customSwingRoll = 20.0F;
@@ -340,8 +374,15 @@ public class VoidCyanClient implements ClientModInitializer {
    public static boolean isChatHeadsEnabled = false;
    public static boolean isShulkerPreviewEnabled = false;
    public static int shulkerPreviewKey = 340;
+   /** Off: hovering a shulker shows what's inside; on: only while the Preview Key is held. */
+   public static boolean shulkerPreviewNeedKey = true;
    public static int shulkerPreviewLockKey = 341;
    public static boolean isChatModuleEnabled = false;
+   // Edit HUD Chat: chat position / size set in Edit HUD (y -1 = vanilla spot)
+   public static boolean chatEditHud = false;
+   public static int chatHudX = 2;
+   public static int chatHudY = -1;
+   public static float chatHudScale = 1.6F;
    public static boolean isChatUnlimitedHistoryEnabled = false;
    public static boolean isChatRangeFilterEnabled = false;
    public static int chatRangeFilterDistance = 64;
@@ -379,6 +420,12 @@ public class VoidCyanClient implements ClientModInitializer {
    public static boolean entityCounterShowAnimals = true;
    public static boolean entityCounterShowItems = true;
    public static boolean entityCounterShowTotal = true;
+   public static boolean isDonutRegionsEnabled = false;
+   public static int donutRegionsX = 10;
+   public static int donutRegionsY = 10;
+   public static float donutRegionsScale = 1.0F;
+   public static boolean donutRegionsShowLegend = true;
+   public static boolean donutRegionsShowCoords = true;
    public static boolean isIrlClockEnabled = false;
    public static boolean isIrlDateEnabled = false;
    public static boolean isIrlClock24Hour = false;
@@ -415,6 +462,9 @@ public class VoidCyanClient implements ClientModInitializer {
    public static float blockIndicatorScale = 1.0F;
    public static boolean isCustomCrosshairEnabled = false;
    public static int crosshairStyle = 0;
+   public static String crosshairPixels = "";
+   /** Custom Crosshair: elytra icon and durability under the crosshair while gliding. */
+   public static boolean crosshairElytra = true;
    public static int crosshairRed = 255;
    public static int crosshairGreen = 255;
    public static int crosshairBlue = 255;
@@ -435,6 +485,22 @@ public class VoidCyanClient implements ClientModInitializer {
    public static long lastDeathTime = 0L;
    public static boolean hasDeathInfo = false;
    public static boolean isWaypointsEnabled = false;
+   // Waypoint display settings: apply to every waypoint, on top of each waypoint's own switches
+   public static boolean waypointBeams = true;
+   public static boolean waypointHighlight = true;
+   public static boolean waypointAnimate = true;
+   public static boolean waypointMarkers = true;
+   public static boolean waypointArrows = true;
+   public static boolean waypointNames = true;
+   public static boolean waypointCoordsOnLook = true;
+   /** HUD markers only for the waypoint you are looking at (fades in and out). */
+   public static boolean waypointOnlyLook = true;
+   /** Marker size in percent (50-200). */
+   public static int waypointMarkerScale = 100;
+   /** Beam width in percent (50-300). */
+   public static int waypointBeamWidth = 100;
+   /** Hide markers further than this many blocks; 0 = never. */
+   public static int waypointMaxDistance = 0;
    public static boolean isTpsDisplayEnabled = false;
    public static int tpsDisplayX = 10;
    public static int tpsDisplayY = 400;
@@ -462,8 +528,8 @@ public class VoidCyanClient implements ClientModInitializer {
    public static boolean watermarkAnimatedColor = true;
    public static boolean watermarkUseThemeColor = true;
    public static int watermarkCustomColor = 16777215;
-   public static boolean isMapTransformationEnabled = false;
-   public static boolean isMapHoverPreviewEnabled = true;
+   public static int watermarkCorner = 1;
+   public static int menuLogoCorner = 4;
    public static boolean isKeybindsDisplayEnabled = false;
    public static int keybindsHudX = 10;
    public static int keybindsHudY = 100;
@@ -487,7 +553,6 @@ public class VoidCyanClient implements ClientModInitializer {
    public static boolean totemTraceShowArmor = true;
    public static boolean totemTraceDetectSelf = true;
    public static boolean totemTraceDetectOthers = true;
-   public static int totemPopHealthThreshold = 6;
    public static boolean isPlayerTrailEnabled = false;
    public static boolean playerTrailShowSelf = true;
    public static boolean playerTrailShowOthers = true;
@@ -497,6 +562,14 @@ public class VoidCyanClient implements ClientModInitializer {
    public static int playerTrailColorB = 0;
    public static float playerTrailDuration = 5.0F;
    public static int playerTrailAnchor = 1;
+   /** Which look the Player Trail uses (PlayerTrailManager.STYLES). */
+   public static int playerTrailStyle = 0;
+   /** Leave a gap instead of a line across ender pearls, /tp and other teleports. */
+   public static boolean playerTrailHideTeleports = true;
+   /** A jump this many blocks or more between two trail points counts as a teleport (other players). */
+   public static int playerTrailTeleportDistance = 5;
+   /** Start the trail over after a teleport instead of leaving a gap. */
+   public static boolean playerTrailClearOnTeleport = false;
    public static long stopwatchStartedAt = 0L;
    public static long stopwatchElapsedMs = 0L;
    public static boolean isTntTimerEnabled = false;
@@ -509,18 +582,6 @@ public class VoidCyanClient implements ClientModInitializer {
    public static String attackIndicatorLegacyTexture = "LEGACY";
    public static int attackIndicatorLegacyRollSpeed = 70;
    public static int attackIndicatorLegacyScale = 60;
-   public static int attackIndicatorLegacyAlpha = 80;
-   public static String attackIndicatorSoulStyle = "SMOKE";
-   public static String attackIndicatorSoulTexture = "ALT";
-   public static int attackIndicatorSoulLength = 5;
-   public static float attackIndicatorSoulFactor = 3.0F;
-   public static float attackIndicatorSoulShaking = 3.0F;
-   public static float attackIndicatorSoulAmplitude = 3.0F;
-   public static float attackIndicatorSoulRadius = 100.0F;
-   public static float attackIndicatorSoulStartSize = 50.0F;
-   public static float attackIndicatorSoulEndSize = 20.0F;
-   public static float attackIndicatorSoulScale = 40.0F;
-   public static int attackIndicatorSoulSubdivision = 3;
    public static float attackIndicatorTopkaRadius = 50.0F;
    public static float attackIndicatorTopkaSpeed = 30.0F;
    public static int invHudX = 10;
@@ -629,7 +690,6 @@ public class VoidCyanClient implements ClientModInitializer {
    public static boolean lowHealthUseThemeColor = false;
    public static String lowHealthAlarmSoundFile = "Default Beep";
    public static boolean isKeyboardSoundsEnabled = false;
-   public static boolean isChatPersistEnabled = false;
    public static boolean playerModelOthers = true;
    public static boolean playerModelHideArmor = false;
    public static boolean playerModelHideHeld = true;
@@ -637,7 +697,36 @@ public class VoidCyanClient implements ClientModInitializer {
    public static int scoreboardOffsetX = 0;
    public static int scoreboardOffsetY = 0;
    public static int scoreboardColor = -1;
+   /** Size of the scoreboard (Edit HUD corner drag), around its top-left corner. */
+   public static float scoreboardScale = 1.0F;
+   /** Size of the player list (Tab), see TabListScaleMixin. */
+   public static float tabListScale = 1.0F;
    public static String keyboardSoundsFile = "Default Beep";
+   /** Keyboard Sounds: play on every key press (not only the Play Sound Key). */
+   public static boolean keyboardSoundsEveryKey = true;
+   public static int keyboardSoundsVolume = 70;
+   /** Your sound files (the alarms folder), decoded once so typing fast doesn't lag. */
+   private static final com.voidcyan.client.util.CustomSound KEY_SOUNDS = new com.voidcyan.client.util.CustomSound("alarms", "Pick a keyboard sound");
+
+   /** A key went down anywhere (in game, in menus, in chat). */
+   public static void onAnyKeyPressed() {
+      if (isKeyboardSoundsEnabled && keyboardSoundsEveryKey) playKeyboardSound();
+   }
+
+   public static void playKeyboardSound() {
+      MinecraftClient mc = MinecraftClient.getInstance();
+      float vol = keyboardSoundsVolume / 100.0F;
+      if (vol <= 0.0F) return;
+      // A little pitch variation so fast typing doesn't sound like one repeated note
+      float pitch = 0.94F + (float)Math.random() * 0.12F;
+      java.io.File f = KEY_SOUNDS.file(keyboardSoundsFile);
+      if (f != null) {
+         KEY_SOUNDS.play(f, vol * mc.options.getSoundVolume(net.minecraft.sound.SoundCategory.MASTER), pitch);
+      } else {
+         SoundEvent sound = SoundEvent.of(Identifier.of("voidcyan", "armor_warning"));
+         mc.getSoundManager().play(net.minecraft.client.sound.PositionedSoundInstance.ui(sound, pitch, vol));
+      }
+   }
    public static boolean isPotWarningEnabled = false;
    public static boolean potWarnLowPots = true;
    public static int potWarnPotThreshold = 3;
@@ -657,6 +746,131 @@ public class VoidCyanClient implements ClientModInitializer {
    public static int dropPreventionY = 50;
    public static float dropPreventionScale = 1.0F;
    public static boolean isHitColorEnabled = false;
+   public static boolean isHurtTimeEnabled = false;
+   public static boolean isRobbedCheckEnabled = false;
+   public static boolean robbedShowAdded = false;
+   public static boolean isCustomHotbarEnabled = false;
+   public static boolean customHotbarStyleSlots = true;
+   public static int customHotbarOpacity = 80;
+   public static int customHotbarStyle = 1;
+   public static boolean customHotbarKeybinds = true;
+   public static boolean customHotbarSmooth = true;
+   public static boolean customHotbarTotals = true;
+   public static boolean customHotbarDurabilityWarn = true;
+   public static boolean customHotbarShowOffhand = false;
+   public static boolean customHotbarDamageTrail = true;
+   public static boolean customHotbarThemeBars = false;
+   public static boolean inventoryRecipeRight = false;
+   public static boolean isHotbarKeysEnabled = false;
+   public static float hotbarKeysScale = 0.7F;
+   public static int hotbarKeysColor = 16777215;
+   public static boolean hotbarKeysShadow = true;
+   public static int chatPeekKey = 90;
+   public static int chatPeekMode = 0;
+   public static int chatPeekOpacity = 80;
+   public static boolean isChatMessageHeadsEnabled = false;
+   public static boolean isContainerSearchEnabled = true;
+   public static int containerSearchDarkness = 75;
+   public static boolean isHealCounterEnabled = false;
+   public static boolean healCounterPotions = true;
+   public static boolean healCounterSoups = true;
+   public static boolean healCounterHideEmpty = false;
+   public static int healCounterTheme = 0;
+   public static int healCounterOpacity = 60;
+   public static int healCounterX = 10;
+   public static int healCounterY = 200;
+   public static float healCounterScale = 1.0F;
+   public static boolean isItemNotifEnabled = false;
+   public static boolean itemNotifIcon = true;
+   public static boolean itemNotifName = true;
+   public static boolean itemNotifAmount = true;
+   public static boolean itemNotifEnchants = true;
+   public static boolean itemNotifDurability = true;
+   public static boolean itemNotifMerge = true;
+   public static int itemNotifDuration = 3;
+   public static int itemNotifMax = 5;
+   public static int itemNotifTheme = 0;
+   public static int itemNotifAnimation = 0;
+   public static int itemNotifOpacity = 75;
+   public static int itemNotifX = 10;
+   public static int itemNotifY = 160;
+   public static float itemNotifScale = 1.0F;
+   public static boolean isActionDelayEnabled = false;
+   public static boolean actionDelayPlace = true;
+   public static boolean actionDelayBreak = true;
+   public static boolean actionDelayAttack = true;
+   public static boolean actionDelayUse = true;
+   public static int actionDelayMode = 2;
+   public static int actionDelayTheme = 0;
+   public static int actionDelayAnimation = 1;
+   public static int actionDelayMaxHistory = 4;
+   public static int actionDelayFadeDelay = 10;
+   public static int actionDelayOpacity = 50;
+   public static boolean actionDelayDynamicColors = false;
+   public static boolean actionDelayIcons = true;
+   public static boolean actionDelayLabels = true;
+   public static int actionDelayX = 10;
+   public static int actionDelayY = 260;
+   public static float actionDelayScale = 0.8F;
+   public static boolean isGroundDistEnabled = false;
+   public static boolean groundDistOnlyInAir = false;
+   public static boolean groundDistLabel = true;
+   public static boolean groundDistColors = true;
+   public static int groundDistDecimals = 1;
+   public static int groundDistTheme = 0;
+   public static int groundDistOpacity = 60;
+   public static int groundDistX = 10;
+   public static int groundDistY = 230;
+   public static float groundDistScale = 1.0F;
+   public static int hurtTimeColor = 0x8A2BE2;
+   public static int hurtTimeAlpha = 160;
+   public static boolean hurtTimePlayers = true;
+   public static boolean hurtTimeMobs = true;
+   public static boolean hurtTimeSelf = false;
+   /** Hurt Time also tints the armor (vanilla never tints armor). */
+   public static boolean hurtTimeArmor = true;
+   public static boolean isHandShaderEnabled = false;
+   public static int handShaderColor = 0x3C8CFF;
+   public static int handShaderAlpha = 150;
+   public static boolean handShaderTextured = false;
+   public static boolean handShaderGradient = true;
+   public static int handShaderColor2 = 0xA6E4FF;
+   public static boolean handShaderOutline = true;
+   public static float handShaderLineWidth = 1.5F;
+   public static boolean handShaderArm = true;
+   public static boolean handShaderItems = true;
+   public static boolean handShaderRainbow = false;
+   /** 0 = the gradient fill; above that, a Player Shader fill style (PlayerShaderFill.STYLES). */
+   public static int handShaderStyle = 0;
+   public static int guiAtmosphere = 1;
+   public static boolean guiAtmosphereEnabled = false;
+   public static boolean guiCursorLight = true;
+   public static boolean guiParallax = true;
+   public static int guiCursorLightColor = -1;
+   public static int guiEnvironment = 0;
+   public static int guiAtmoOpacity = 100;
+   public static int guiEnvOpacity = 100;
+   public static int guiCardOpacity = 58;
+   public static boolean isWorldEnvEnabled = false;
+   public static int worldEnvType = 1;
+   public static int worldEnvRate = 30;
+   public static int worldEnvRadius = 14;
+   /** Fog: 0 Off, 1 Auto (each type sets its own mood), 2 Custom (Fog Radius + Fog Color). */
+   public static int worldEnvFogMode = 1;
+   public static int worldEnvWind = 30;
+   public static int worldEnvSize = 100;
+   public static boolean worldEnvSounds = true;
+   /** Rain and Storm: puddles fill up on open ground, mirror the sky and ripple. */
+   public static boolean worldEnvPuddles = true;
+   public static int worldEnvFogRadius = 48;
+   public static int worldEnvFogColor = 0xC9B8D6;
+   public static boolean isPlayerShaderEnabled = false;
+   public static int playerShaderColor = 0xFF9A3C;
+   public static boolean playerShaderSelf = false;
+   public static boolean playerShaderRainbow = false;
+   /** Players within this many blocks get the outline; PLAYER_SHADER_ANY (the slider's last step) = any distance. */
+   public static int playerShaderRange = 257;
+   public static final int PLAYER_SHADER_ANY = 257;
    public static boolean hitColorApplyToSelf = true;
    public static boolean hitColorApplyToArmor = true;
    public static boolean hitColorApplyToArmorStands = false;
@@ -697,8 +911,6 @@ public class VoidCyanClient implements ClientModInitializer {
    public static int toggleSprintY = 220;
    public static int toggleSneakX = 10;
    public static int toggleSneakY = 235;
-   private static double dragOffsetX = 0.0;
-   private static int dragOffsetY = 0;
    private static int[] lastDurability = new int[]{-1, -1, -1, -1};
    private static final WeakHashMap<LivingEntity, Float> entityHealthMap = new WeakHashMap<>();
    public static final List<Long> leftClickTimestamps = new ArrayList<>();
@@ -714,9 +926,11 @@ public class VoidCyanClient implements ClientModInitializer {
    public static int nickHiderColor = 16733695;
    public static boolean isPeerNickEnabled = false;
    public static String peerNicknames = "";
+   /** Peer Nick: 0 = the players in peerNicknames, 1 = every other player gets peerNickEveryone. */
+   public static int peerNickMode = 0;
+   public static String peerNickEveryone = "";
    public static List<String> friends = new ArrayList<>();
    public static boolean isFriendGreenNameTagsEnabled = false;
-   public static boolean hideInvisNametags = false;
    public static boolean safeModeEnabled = false;
    public static boolean isNameTagItemsEnabled = false;
    public static int nameTagItemsDisplayMode = 0;
@@ -745,17 +959,17 @@ public class VoidCyanClient implements ClientModInitializer {
          c.fill(x + w + i - 1, y - i + 1, x + w + i, y + h + i - 1, col);
       }
    }
-   public static int invHudBorderColor = -16711681;
    public static boolean invHudShowHotbar = false;
    public static boolean invHudShowItemCount = true;
    public static int armorStatusDisplayMode = 0;
    public static boolean armorStatusShowDurabilityBar = true;
    public static int armorStatusDurabilityBarColor = -16711936;
    public static boolean armorStatusShowEmptySlots = false;
+   /** Armor Status: each piece in a gray inventory-style slot, empty ones showing just the armor outline. */
+   public static boolean armorStatusVanillaSlots = true;
    public static int armorStatusOrientation = 0;
    public static int armorStatusWarningThreshold = 20;
    public static boolean armorStatusWarningSound = true;
-   public static int armorStatusWarningSoundType = 0;
    public static String armorStatusWarningSoundFile = "Default Beep";
    public static boolean armorStatusTransparentBg = false;
    public static int editGuiKey = 93; // ] key
@@ -770,6 +984,25 @@ public class VoidCyanClient implements ClientModInitializer {
    public static int chinaHatBlue = 0;
    public static boolean chinaHatFilled = false;
    public static float chinaHatSize = 1.0F;
+   public static int chinaHatStyle = 1;
+   public static boolean chinaHatThemeColor = true;
+   public static int chinaHatColor2 = 0xFFFFFF;
+   public static int chinaHatTransparency = 0;
+   public static float chinaHatHeight = 1.0F;
+   public static int chinaHatSpin = 0;
+   public static boolean chinaHatRim = true;
+   public static boolean chinaHatFullBright = false;
+   public static int chinaHatShowOn = 0;
+   public static boolean is3dUiEnabled = false;
+   public static int threeDUiAngle = -20;
+   public static int threeDUiDepth = 160;
+   public static boolean threeDUiFollowMouse = true;
+   public static boolean threeDUiAnimate = true;
+   /** 0 Beside You (third person, panel to the right), 1 Centered. */
+   public static int threeDUiStyle = 0;
+   public static boolean threeDUiThirdPerson = true;
+   /** Beside You camera in front, so your player faces you; off = behind you. */
+   public static boolean threeDUiFacing = true;
    public static boolean isPlayerEffectEnabled = false;
    public static int playerEffectRed = 0;
    public static int playerEffectGreen = 245;
@@ -793,6 +1026,7 @@ public class VoidCyanClient implements ClientModInitializer {
    public static int hitParticleStyle = 0;
    public static int hitParticleCount = 8;
    public static float hitParticleSize = 1.0F;
+   public static int hitParticleShardColor = 0xB04BD6;
    public static boolean isInvHighlightEnabled = false;
    public static String invHighlightItems = "minecraft:totem_of_undying";
    public static int invHighlightRed = 255;
@@ -809,8 +1043,6 @@ public class VoidCyanClient implements ClientModInitializer {
    public static int mouseStrokesSymbolGreen = 150;
    public static int mouseStrokesSymbolBlue = 255;
    public static int mouseStrokesBoxRed = 255;
-   public static int mouseStrokesBoxGreen = 255;
-   public static int mouseStrokesBoxBlue = 255;
    public static boolean isTransparentShieldEnabled = false;
    public static int transparentShieldOpacity = 40;
    public static boolean isLogoutSpotsEnabled = false;
@@ -818,16 +1050,24 @@ public class VoidCyanClient implements ClientModInitializer {
    public static boolean logoutSpotsLeaveMessages = true;
    public static boolean logoutSpotsIgnoreFriends = true;
    public static boolean logoutSpotsCreateWaypoints = false;
-   public static boolean logoutSpotsSaveRotation = false;
-   public static boolean logoutSpotsSaveHeldItem = false;
-   private static final File CONFIG_FILE = new File("config/voidcyan-client.properties");
-   private static final File NAMED_CONFIG_DIRECTORY = new File("config/voidcyan-client-configs");
+   public static boolean logoutSpotsSaveRotation = true;
+   public static boolean logoutSpotsSaveHeldItem = true;
+   public static boolean logoutSpotsSound = true;
+   public static boolean logoutSpotsRemoveOnRejoin = true;
+   public static boolean logoutSpotsThroughWalls = true;
+   public static int logoutSpotsExpireMinutes = 60;
+   private static final File CONFIG_FILE = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("voidcyan-client.properties").toFile();
+   private static final File NAMED_CONFIG_DIRECTORY = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("voidcyan-client-configs").toFile();
    private static int lastKnownPing = 0;
    public static AnimatedTexture mainBackground = null;
 
    public static void openMainGui(MinecraftClient client, net.minecraft.client.gui.screen.Screen parent) {
+      com.voidcyan.client.screen.PerGuiStyles.sync();
       client.setScreen(
-         guiType == 2 ? new com.voidcyan.client.screen.OrbitGuiScreen() : new ClickGuiScreen(parent)
+         guiType == 2 ? new com.voidcyan.client.screen.OrbitGuiScreen()
+            : guiType == 4 ? new com.voidcyan.client.screen.CardsGuiScreen()
+            : guiType == 5 ? new com.voidcyan.client.screen.StandardGuiScreen()
+            : new ClickGuiScreen(parent)
       );
    }
 
@@ -853,6 +1093,7 @@ public class VoidCyanClient implements ClientModInitializer {
 
    public static void toggleModule(String name) {
       if (FeatureModules.toggle(name)) return;
+      if (com.voidcyan.client.more.MoreModules.toggle(name)) return;
       switch (name) {
          case "Inv Highlight":
             isInvHighlightEnabled = !isInvHighlightEnabled;
@@ -898,12 +1139,89 @@ public class VoidCyanClient implements ClientModInitializer {
          case "Hit Color":
             isHitColorEnabled = !isHitColorEnabled;
             break;
+         case "Hurt Time":
+            isHurtTimeEnabled = !isHurtTimeEnabled;
+            break;
+         case "Did I Get Robbed":
+            isRobbedCheckEnabled = !isRobbedCheckEnabled;
+            break;
+         case "Custom Hotbar":
+            isCustomHotbarEnabled = !isCustomHotbarEnabled;
+            break;
+         case "Hotbar Keys":
+            isHotbarKeysEnabled = !isHotbarKeysEnabled;
+            break;
+         case "Heal Counter":
+            isHealCounterEnabled = !isHealCounterEnabled;
+            break;
+         case "Supplies HUD":
+            com.voidcyan.client.module.SuppliesHud.enabled = !com.voidcyan.client.module.SuppliesHud.enabled;
+            break;
+         case "Elytra HUD":
+            com.voidcyan.client.module.ElytraHud.enabled = !com.voidcyan.client.module.ElytraHud.enabled;
+            break;
+         case "Shield Timer":
+            com.voidcyan.client.module.ShieldTimer.enabled = !com.voidcyan.client.module.ShieldTimer.enabled;
+            break;
+         case "Kill Feed":
+            com.voidcyan.client.module.KillFeed.enabled = !com.voidcyan.client.module.KillFeed.enabled;
+            break;
+         case "Kill Streak":
+            com.voidcyan.client.module.KillStreak.enabled = !com.voidcyan.client.module.KillStreak.enabled;
+            break;
+         case "Light Level Overlay":
+            com.voidcyan.client.module.LightLevelOverlay.enabled = !com.voidcyan.client.module.LightLevelOverlay.enabled;
+            break;
+         case "Session Recap":
+            com.voidcyan.client.module.SessionRecap.enabled = !com.voidcyan.client.module.SessionRecap.enabled;
+            break;
+         case "Item Notifications":
+            isItemNotifEnabled = !isItemNotifEnabled;
+            break;
+         case "Action Delay":
+            isActionDelayEnabled = !isActionDelayEnabled;
+            break;
+         case "Ground Distance":
+            isGroundDistEnabled = !isGroundDistEnabled;
+            break;
+         case "Hand Shader":
+            isHandShaderEnabled = !isHandShaderEnabled;
+            break;
+         case "World Environment":
+            isWorldEnvEnabled = !isWorldEnvEnabled;
+            break;
+         case "Flower Field":
+            com.voidcyan.client.module.FlowerField.toggle();
+            break;
+         case "Custom Sky":
+            com.voidcyan.client.module.CustomSky.enabled = !com.voidcyan.client.module.CustomSky.enabled;
+            break;
+         case "Meteor Shower":
+            com.voidcyan.client.module.CustomSky.meteors = !com.voidcyan.client.module.CustomSky.meteors;
+            break;
+         case "Chess":
+            // Its keybind opens the board
+            MinecraftClient.getInstance().setScreen(new com.voidcyan.client.screen.ChessScreen(MinecraftClient.getInstance().currentScreen));
+            break;
+         case "Drugs":
+            com.voidcyan.client.module.Drugs.enabled = !com.voidcyan.client.module.Drugs.enabled;
+            break;
+         case "Kill Effects":
+            com.voidcyan.client.module.KillEffects.enabled = !com.voidcyan.client.module.KillEffects.enabled;
+            break;
+         case "Dynamic Island":
+            com.voidcyan.client.module.IslandHud.enabled = !com.voidcyan.client.module.IslandHud.enabled;
+            break;
+         case "Player Shader":
+            isPlayerShaderEnabled = !isPlayerShaderEnabled;
+            break;
          case "Drop Prevention":
             isDropPreventionEnabled = !isDropPreventionEnabled;
             break;
          case "Custom Hitbox":
             isCustomHitboxEnabled = !isCustomHitboxEnabled;
             break;
+         case "Hit Marker":
          case "Damage Hearts":
             isDamageHeartsEnabled = !isDamageHeartsEnabled;
             break;
@@ -921,7 +1239,7 @@ public class VoidCyanClient implements ClientModInitializer {
          case "Waypoints":
             isWaypointsEnabled = !isWaypointsEnabled;
             break;
-         case "Attack Indicator":
+         case "Attack Indicator", "Attack Aura":
             attackIndicatorEnabled = !attackIndicatorEnabled;
             break;
          case "Custom F3":
@@ -977,6 +1295,15 @@ public class VoidCyanClient implements ClientModInitializer {
          case "Biome Display":
             isBiomeDisplayEnabled = !isBiomeDisplayEnabled;
             break;
+         case "Donut Regions":
+            isDonutRegionsEnabled = !isDonutRegionsEnabled;
+            break;
+         case "Minimap":
+            com.voidcyan.client.module.Minimap.enabled = !com.voidcyan.client.module.Minimap.enabled;
+            break;
+         case "Now Playing":
+            com.voidcyan.client.module.NowPlaying.enabled = !com.voidcyan.client.module.NowPlaying.enabled;
+            break;
          case "Entity Counter":
             isEntityCounterEnabled = !isEntityCounterEnabled;
             break;
@@ -1022,8 +1349,20 @@ public class VoidCyanClient implements ClientModInitializer {
          case "China Hat":
             isChinaHatEnabled = !isChinaHatEnabled;
             break;
+         case "3D UI":
+            is3dUiEnabled = !is3dUiEnabled;
+            break;
          case "Player Effect":
             isPlayerEffectEnabled = !isPlayerEffectEnabled;
+            break;
+         case "HUD Animations":
+            com.voidcyan.client.module.HudAnim.enabled = !com.voidcyan.client.module.HudAnim.enabled;
+            break;
+         case "Force Aura":
+            com.voidcyan.client.cosmetic.Cosmetics.forceEnabled = !com.voidcyan.client.cosmetic.Cosmetics.forceEnabled;
+            break;
+         case "Emotes":
+            com.voidcyan.client.cosmetic.Emotes.enabled = !com.voidcyan.client.cosmetic.Emotes.enabled;
             break;
          case "Mouse Strokes":
             isMouseStrokesEnabled = !isMouseStrokesEnabled;
@@ -1047,7 +1386,7 @@ public class VoidCyanClient implements ClientModInitializer {
             isKeyboardSoundsEnabled = !isKeyboardSoundsEnabled;
             break;
          case "Play Keyboard Sound":
-            if (isKeyboardSoundsEnabled) AlarmSoundManager.playAlarm(keyboardSoundsFile);
+            if (isKeyboardSoundsEnabled && !keyboardSoundsEveryKey) playKeyboardSound();
             break;
          case "Copy Coordinates":
             MinecraftClient client = MinecraftClient.getInstance();
@@ -1201,23 +1540,37 @@ public class VoidCyanClient implements ClientModInitializer {
       }
    }
 
+   /** Writes every color overlay row (cheap: rows whose color didn't change aren't uploaded again). */
    public static void updateHitColorTexture() {
-      if (isHitColorEnabled) {
-         writeHitColorToTexture();
-      } else {
-         writeVanillaRedToTexture();
-      }
+      writeOverlayRow(OVERLAY_VANILLA_ROW, VANILLA_HURT_ARGB);
+      writeOverlayRow(OVERLAY_HURT_TIME_ROW, clampedArgb(255 - hurtTimeAlpha, hurtTimeColor >> 16 & 255, hurtTimeColor >> 8 & 255, hurtTimeColor & 255));
+      writeOverlayRow(OVERLAY_HIT_ROW, clampedArgb(hitColorAlpha, hitColorRed, hitColorGreen, hitColorBlue));
+      writeOverlayRow(OVERLAY_DAMAGE_ROW, clampedArgb(damageColorAlpha, damageColorRed, damageColorGreen, damageColorBlue));
+      writeOverlayRow(OVERLAY_TOTEM_ROW, clampedArgb(totemPopColorAlpha, totemPopColorRed, totemPopColorGreen, totemPopColorBlue));
    }
 
    private static int clampedArgb(int a, int r, int g, int b) {
       return MathHelper.clamp(a, 0, 255) << 24 | MathHelper.clamp(r, 0, 255) << 16 | MathHelper.clamp(g, 0, 255) << 8 | MathHelper.clamp(b, 0, 255);
    }
 
-   // Row 3 is rewritten per entity per frame; skip the GPU upload when the colour hasn't changed.
+   /*
+    * Entity color overlays. The overlay texture has 16 rows; rows 0-7 are all vanilla's hurt red and only row 3 is ever
+    * used, so each effect gets a row of its own and an entity just picks the row it needs. (Rewriting one shared row per
+    * entity doesn't work: everything is drawn later in one batch, so the last color written would show on everyone.)
+    * The shader keeps "alpha" of the entity's own color: alpha 255 = no tint, 0 = solid color.
+    */
+   public static final int OVERLAY_VANILLA_ROW = 3;
+   public static final int OVERLAY_HURT_TIME_ROW = 4;
+   public static final int OVERLAY_HIT_ROW = 5;
+   public static final int OVERLAY_DAMAGE_ROW = 6;
+   public static final int OVERLAY_TOTEM_ROW = 7;
+   /** Vanilla's hurt red (keeps 70% of the entity's color). */
+   private static final int VANILLA_HURT_ARGB = 0xB2FF0000;
    private static NativeImageBackedTexture lastOverlayTexture;
-   private static int lastOverlayArgb;
+   private static final int[] lastOverlayArgb = new int[8];
+   private static final boolean[] overlayWritten = new boolean[8];
 
-   private static void writeOverlayRow3(int argbColor) {
+   private static void writeOverlayRow(int row, int argbColor) {
       if (overlayTextureInstance != null) {
          try {
             NativeImageBackedTexture texture = ((OverlayTextureAccessor)overlayTextureInstance).voidcyan$getTexture();
@@ -1225,21 +1578,46 @@ public class VoidCyanClient implements ClientModInitializer {
                return;
             }
 
+            if (texture != lastOverlayTexture) {
+               lastOverlayTexture = texture;
+               java.util.Arrays.fill(overlayWritten, false);
+            }
+
             NativeImage image = texture.getImage();
-            if (image == null || texture == lastOverlayTexture && argbColor == lastOverlayArgb) {
+            if (image == null || overlayWritten[row] && argbColor == lastOverlayArgb[row]) {
                return;
             }
 
             for (int u = 0; u < 16; u++) {
-               image.setColorArgb(u, 3, argbColor);
+               image.setColorArgb(u, row, argbColor);
             }
 
             texture.upload();
-            lastOverlayTexture = texture;
-            lastOverlayArgb = argbColor;
+            lastOverlayArgb[row] = argbColor;
+            overlayWritten[row] = true;
          } catch (Exception ignored) {
          }
       }
+   }
+
+   /**
+    * Overlay row for an entity's body or armor this frame, or -1 to leave vanilla's (red while hurt, nothing on armor).
+    * Order: totem pop, damage, hit flash, then while hurt: Hurt Time, then Hit Color.
+    */
+   public static int overlayRowFor(int entityId, boolean hurt, boolean armor, boolean armorStand) {
+      if (shouldApplyTotemPopColor(entityId) && (!armor || totemPopColorApplyToArmor && (!armorStand || totemPopColorApplyToArmorStands))) return OVERLAY_TOTEM_ROW;
+      if (shouldApplyDamageColor(entityId) && (!armor || damageColorApplyToArmor && (!armorStand || damageColorApplyToArmorStands))) return OVERLAY_DAMAGE_ROW;
+      boolean hitArmorOk = !armor || hitColorApplyToArmor && (!armorStand || hitColorApplyToArmorStands);
+      if (shouldApplyHitColor(entityId) && hitArmorOk) return OVERLAY_HIT_ROW;
+      if (!hurt) return -1;
+      if (hurtTimeApplies(entityId) && (!armor || hurtTimeArmor)) return OVERLAY_HURT_TIME_ROW;
+      if (isHitColorEnabled && hitArmorOk) {
+         MinecraftClient client = MinecraftClient.getInstance();
+         boolean self = client.player != null && entityId == client.player.getId();
+         if (!self || hitColorApplyToSelf) return OVERLAY_HIT_ROW;
+      }
+
+      return -1;
    }
 
    public static void flashHitColor(Entity entity) {
@@ -1282,20 +1660,14 @@ public class VoidCyanClient implements ClientModInitializer {
       return isDamageColorEnabled && entityId == damageColorEntityId && System.currentTimeMillis() < damageColorUntil;
    }
 
-   public static void writeVanillaRedToTexture() {
-      writeOverlayRow3(-65536);
-   }
-
-   public static void writeHitColorToTexture() {
-      writeOverlayRow3(clampedArgb(hitColorAlpha, hitColorRed, hitColorGreen, hitColorBlue));
-   }
-
-   public static void writeTotemPopColorToTexture() {
-      writeOverlayRow3(clampedArgb(totemPopColorAlpha, totemPopColorRed, totemPopColorGreen, totemPopColorBlue));
-   }
-
-   public static void writeDamageColorToTexture() {
-      writeOverlayRow3(clampedArgb(damageColorAlpha, damageColorRed, damageColorGreen, damageColorBlue));
+   /** Hurt Time is on and this entity passes its Players / Mobs / Self filter. */
+   private static boolean hurtTimeApplies(int entityId) {
+      if (!isHurtTimeEnabled) return false;
+      MinecraftClient client = MinecraftClient.getInstance();
+      if (client.world == null || client.player == null) return false;
+      Entity e = client.world.getEntityById(entityId);
+      if (e == null) return false;
+      return e == client.player ? hurtTimeSelf : e instanceof PlayerEntity ? hurtTimePlayers : hurtTimeMobs;
    }
 
    public static void onHitColorChanged() {
@@ -1430,9 +1802,7 @@ public class VoidCyanClient implements ClientModInitializer {
             }
          }
 
-         NameProtectMappings.ColoringInfo coloringInfo = new NameProtectMappings.ColoringInfo(() -> -5027790, () -> -16715265, () -> -12105913);
-         List<String> otherPlayers = new ArrayList<>();
-         NameProtect.INSTANCE.updateMappings(targetName, replacementName, extraReplacements, otherPlayers, coloringInfo);
+         NameProtect.INSTANCE.updateMappings(targetName, replacementName, extraReplacements);
       }
    }
 
@@ -1455,17 +1825,47 @@ public class VoidCyanClient implements ClientModInitializer {
          try (FileReader reader = new FileReader(CONFIG_FILE)) {
             props.load(reader);
             isInvHudEnabled = Boolean.parseBoolean(props.getProperty("invHudEnabled", "true"));
-            guiBgEnabled = Boolean.parseBoolean(props.getProperty("guiBgEnabled", "false"));
             editGuiBgEnabled = Boolean.parseBoolean(props.getProperty("editGuiBgEnabled", "false"));
             clickGuiBgEnabled = Boolean.parseBoolean(props.getProperty("clickGuiBgEnabled", "true"));
-            guiBgOpacity = Integer.parseInt(props.getProperty("guiBgOpacity", "128"));
+            guiBgOpacity = pInt(props, "guiBgOpacity", "128");
             guiBackgroundImagePath = props.getProperty("guiBackgroundImagePath", "");
-            guiProfile = Integer.parseInt(props.getProperty("guiProfile", "0"));
             OptimizeManager.optimizeItems = Boolean.parseBoolean(props.getProperty("optimizeItems", "true"));
             OptimizeManager.optimizeChests = Boolean.parseBoolean(props.getProperty("optimizeChests", "true"));
             OptimizeManager.optimizeSigns = Boolean.parseBoolean(props.getProperty("optimizeSigns", "true"));
-            OptimizeManager.optimizePlayers = Boolean.parseBoolean(props.getProperty("optimizePlayers", "true"));
-            OptimizeManager.signTextDistance = Math.max(1, Math.min(128, Integer.parseInt(props.getProperty("optimizeSignTextDistance", "48"))));
+            OptimizeManager.optimizePlayers = Boolean.parseBoolean(props.getProperty("optimizePlayers", "false"));
+            OptimizeManager.glassBlocksView = Boolean.parseBoolean(props.getProperty("optimizeGlassBlocksView", "false"));
+            OptimizeManager.cullHiddenMobs = Boolean.parseBoolean(props.getProperty("optimizeCullHiddenMobs", "false"));
+            OptimizeManager.entityDistance = Math.max(0, Math.min(256, pInt(props, "optimizeEntityDistance", "0")));
+            OptimizeManager.blockEntityDistance = Math.max(0, Math.min(64, pInt(props, "optimizeBlockEntityDistance", "0")));
+            OptimizeManager.hideBlockParticles = Boolean.parseBoolean(props.getProperty("optimizeHideBlockParticles", "false"));
+            OptimizeManager.hideExplosionParticles = Boolean.parseBoolean(props.getProperty("optimizeHideExplosionParticles", "false"));
+            OptimizeManager.hideWeather = Boolean.parseBoolean(props.getProperty("optimizeHideWeather", "false"));
+            OptimizeManager.unfocusedFps = Math.max(0, Math.min(60, pInt(props, "optimizeUnfocusedFps", "0")));
+            OptimizeManager.afkFps = Math.max(0, Math.min(60, pInt(props, "optimizeAfkFps", "0")));
+            OptimizeManager.particleCapPerTick = Math.max(0, Math.min(500, pInt(props, "optimizeParticleCap", "0")));
+            OptimizeManager.particleDistance = Math.max(0, Math.min(64, pInt(props, "optimizeParticleDistance", "0")));
+            OptimizeManager.nameTagDistance = Math.max(0, Math.min(64, pInt(props, "optimizeNameTagDistance", "0")));
+            OptimizeManager.hideClouds = Boolean.parseBoolean(props.getProperty("optimizeHideClouds", "false"));
+            OptimizeManager.freezeTextureAnimations = Boolean.parseBoolean(props.getProperty("optimizeFreezeTextures", "false"));
+            OptimizeManager.cleanOnLeave = Boolean.parseBoolean(props.getProperty("optimizeCleanOnLeave", "false"));
+            OptimizeManager.renderDistanceCap = Math.max(0, Math.min(32, pInt(props, "optimizeRenderDistanceCap", "0")));
+            if (OptimizeManager.renderDistanceCap == 1) OptimizeManager.renderDistanceCap = 2;
+            OptimizeManager.cullHiddenEntities = Boolean.parseBoolean(props.getProperty("optimizeCullHiddenEntities", "false"));
+            OptimizeManager.cullHiddenBlockEntities = Boolean.parseBoolean(props.getProperty("optimizeCullHiddenBlockEntities", "false"));
+            OptimizeManager.adaptiveTargetFps = Math.max(0, Math.min(240, pInt(props, "optimizeAdaptiveTargetFps", "0")));
+            com.voidcyan.client.OptimizeVideo.backup = props.getProperty("optimizeVideoBackup", "");
+            OptimizeManager.hudFpsLimit = Math.max(0, Math.min(360, pInt(props, "hudRenderFpsLimit", "0")));
+            OptimizeManager.signTextDistance = Math.max(1, Math.min(128, pInt(props, "optimizeSignTextDistance", "48")));
+            OptimizeManager.optimizeSoundSpam = Boolean.parseBoolean(props.getProperty("optimizeSoundSpam", "false"));
+            OptimizeManager.optimizePistons = Boolean.parseBoolean(props.getProperty("optimizePistons", "false"));
+            OptimizeManager.optimizeChestLids = Boolean.parseBoolean(props.getProperty("optimizeChestLids", "false"));
+            OptimizeManager.optimizeTnt = Boolean.parseBoolean(props.getProperty("optimizeTnt", "false"));
+            OptimizeManager.optimizeXpOrbs = Boolean.parseBoolean(props.getProperty("optimizeXpOrbs", "false"));
+            OptimizeManager.optimizeFallingBlocks = Boolean.parseBoolean(props.getProperty("optimizeFallingBlocks", "false"));
+            OptimizeManager.optimizeFireworks = Boolean.parseBoolean(props.getProperty("optimizeFireworks", "false"));
+            OptimizeManager.optimizeItemFrames = Boolean.parseBoolean(props.getProperty("optimizeItemFrames", "false"));
+            OptimizeManager.optimizeShadows = Boolean.parseBoolean(props.getProperty("optimizeShadows", "false"));
+            OptimizeManager.optimizePersistentChunks = Boolean.parseBoolean(props.getProperty("optimizePersistentChunks", "false"));
             CritEffectsManager.enabled = Boolean.parseBoolean(props.getProperty("critEffects", "false"));
             isFpsCounterEnabled = Boolean.parseBoolean(props.getProperty("fpsCounterEnabled", "false"));
             isCoordinatesEnabled = Boolean.parseBoolean(props.getProperty("coordinatesEnabled", "false"));
@@ -1474,11 +1874,18 @@ public class VoidCyanClient implements ClientModInitializer {
             isNickHiderEnabled = Boolean.parseBoolean(props.getProperty("nickHiderEnabled", "false"));
             isPeerNickEnabled = Boolean.parseBoolean(props.getProperty("peerNickEnabled", "false"));
             peerNicknames = props.getProperty("peerNicknames", "");
+            peerNickMode = pInt(props, "peerNickMode", "0") == 1 ? 1 : 0;
+            peerNickEveryone = props.getProperty("peerNickEveryone", "");
+            // Before the Everyone mode, a nick typed without "name=" was meant for everyone
+            if (!props.containsKey("peerNickMode") && !peerNicknames.isBlank() && !peerNicknames.contains("=")) {
+               peerNickEveryone = peerNicknames.trim();
+               peerNicknames = "";
+               peerNickMode = 1;
+            }
             isFriendGreenNameTagsEnabled = Boolean.parseBoolean(props.getProperty("friendGreenNameTagsEnabled", "false"));
-            hideInvisNametags = Boolean.parseBoolean(props.getProperty("hideInvisNametags", "false"));
             safeModeEnabled = Boolean.parseBoolean(props.getProperty("safeModeEnabled", "false"));
             isNameTagItemsEnabled = Boolean.parseBoolean(props.getProperty("nameTagItemsEnabled", "false"));
-            nameTagItemsDisplayMode = Integer.parseInt(props.getProperty("nameTagItemsDisplayMode", "0"));
+            nameTagItemsDisplayMode = pInt(props, "nameTagItemsDisplayMode", "0");
             nameTagItemsGreyWhenUsing = Boolean.parseBoolean(props.getProperty("nameTagItemsGreyWhenUsing", "true"));
             nameTagItemsShowMainHand = Boolean.parseBoolean(props.getProperty("nameTagItemsShowMainHand", "true"));
             nameTagItemsShowOffHand = Boolean.parseBoolean(props.getProperty("nameTagItemsShowOffHand", "true"));
@@ -1487,7 +1894,7 @@ public class VoidCyanClient implements ClientModInitializer {
             nameTagItemsShowDurability = Boolean.parseBoolean(props.getProperty("nameTagItemsShowDurability", "true"));
             nameTagItemsShowSelf = Boolean.parseBoolean(props.getProperty("nameTagItemsShowSelf", "false"));
             nameTagItemsOnlyFriends = Boolean.parseBoolean(props.getProperty("nameTagItemsOnlyFriends", "false"));
-            nameTagItemsScale = Float.parseFloat(props.getProperty("nameTagItemsScale", "1.0"));
+            nameTagItemsScale = pFloat(props, "nameTagItemsScale", "1.0");
             String friendList = props.getProperty("friends", "");
             if (!friendList.isEmpty()) {
                friends.clear();
@@ -1495,14 +1902,9 @@ public class VoidCyanClient implements ClientModInitializer {
             }
 
             isCompassEnabled = Boolean.parseBoolean(props.getProperty("compassEnabled", "false"));
-            if (props.containsKey("isTargetHudEnabled")) {
-               isTargetHudEnabled = Boolean.parseBoolean(props.getProperty("isTargetHudEnabled"));
-            }
-
-            if (props.containsKey("isStatsHudEnabled")) {
-               isStatsHudEnabled = Boolean.parseBoolean(props.getProperty("isStatsHudEnabled"));
-            }
-
+            freelookAutoContainer = Boolean.parseBoolean(props.getProperty("freelookAutoContainer", "false"));
+            freelookAutoFollow = Boolean.parseBoolean(props.getProperty("freelookAutoFollow", "true"));
+            tiltedGuis = Boolean.parseBoolean(props.getProperty("tiltedGuis", "false"));
             if (props.containsKey("isFreelookEnabled")) {
                isFreelookEnabled = Boolean.parseBoolean(props.getProperty("isFreelookEnabled"));
             }
@@ -1550,130 +1952,204 @@ public class VoidCyanClient implements ClientModInitializer {
                zoomScrollSensitivity = Double.parseDouble(props.getProperty("zoomScrollSensitivity"));
             }
 
-            guiAnimationDurationMs = Integer.parseInt(props.getProperty("guiAnimationDurationMs", "300"));
+            guiAnimationDurationMs = pInt(props, "guiAnimationDurationMs", "300");
             // Older configs stored the raw multiplier; the setting now displays value/1.7, so reset those once to the 1.7 default (shown as 1.0x).
-            clickGuiScale = props.getProperty("clickGuiScaleV2") == null ? 1.7F : Float.parseFloat(props.getProperty("clickGuiScale", "1.7"));
-            guiType = Math.max(0, Math.min(2, Integer.parseInt(props.getProperty("guiProfile", "0"))));
+            clickGuiScale = props.getProperty("clickGuiScaleV2") == null ? 1.7F : pFloat(props, "clickGuiScale", "1.7");
+            guiType = Math.max(0, Math.min(5, pInt(props, "guiProfile", "0")));
             isArmorStatusEnabled = Boolean.parseBoolean(props.getProperty("isArmorStatusEnabled", "false"));
-            allTimeKills = Integer.parseInt(props.getProperty("allTimeKills", "0"));
-            allTimeDeaths = Integer.parseInt(props.getProperty("allTimeDeaths", "0"));
-            allTimeCrystalDeaths = Integer.parseInt(props.getProperty("allTimeCrystalDeaths", "0"));
-            allTimePops = Integer.parseInt(props.getProperty("allTimePops", "0"));
-            allTimeCrystalKills = Integer.parseInt(props.getProperty("allTimeCrystalKills", "0"));
-            allTimeAnchorKills = Integer.parseInt(props.getProperty("allTimeAnchorKills", "0"));
-            allTimeClicks = Integer.parseInt(props.getProperty("allTimeClicks", "0"));
-            allTimeHits = Integer.parseInt(props.getProperty("allTimeHits", "0"));
-            allTimeDamage = Double.parseDouble(props.getProperty("allTimeDamage", "0.0"));
-            allTimeBlocksBroken = Integer.parseInt(props.getProperty("allTimeBlocksBroken", "0"));
-            allTimeBlocksPlaced = Integer.parseInt(props.getProperty("allTimeBlocksPlaced", "0"));
-            allTimeCrystalsPlaced = Integer.parseInt(props.getProperty("allTimeCrystalsPlaced", "0"));
-            allTimeCrystalsBroken = Integer.parseInt(props.getProperty("allTimeCrystalsBroken", "0"));
-            allTimeAnchorsPlaced = Integer.parseInt(props.getProperty("allTimeAnchorsPlaced", "0"));
-            allTimeAnchorsBlown = Integer.parseInt(props.getProperty("allTimeAnchorsBlown", "0"));
-            allTimeAnchorsCharged = Integer.parseInt(props.getProperty("allTimeAnchorsCharged", "0"));
-            allTimePlayTimeTicks = Long.parseLong(props.getProperty("allTimePlayTimeTicks", "0"));
-            sessionBlocksBroken = Integer.parseInt(props.getProperty("sessionBlocksBroken", "0"));
-            sessionBlocksPlaced = Integer.parseInt(props.getProperty("sessionBlocksPlaced", "0"));
-            sessionCrystalsPlaced = Integer.parseInt(props.getProperty("sessionCrystalsPlaced", "0"));
-            sessionCrystalsBroken = Integer.parseInt(props.getProperty("sessionCrystalsBroken", "0"));
-            sessionAnchorsPlaced = Integer.parseInt(props.getProperty("sessionAnchorsPlaced", "0"));
-            sessionAnchorsBlown = Integer.parseInt(props.getProperty("sessionAnchorsBlown", "0"));
-            sessionAnchorsCharged = Integer.parseInt(props.getProperty("sessionAnchorsCharged", "0"));
-            sessionPlayTimeTicks = Long.parseLong(props.getProperty("sessionPlayTimeTicks", "0"));
-            disableHotbarLooping = Boolean.parseBoolean(props.getProperty("disableHotbarLooping", "false"));
-            isCustomHitboxEnabled = Boolean.parseBoolean(props.getProperty("isCustomHitboxEnabled", "false"));
+            sessionPlayTimeTicks = pLong(props, "sessionPlayTimeTicks", "0");
             isFullbrightEnabled = Boolean.parseBoolean(props.getProperty("isFullbrightEnabled", "false"));
             isBigItemsEnabled = Boolean.parseBoolean(props.getProperty("isBigItemsEnabled", "false"));
             isItemPhysicsEnabled = Boolean.parseBoolean(props.getProperty("isItemPhysicsEnabled", "false"));
-            itemPhysicsRotationX = Float.parseFloat(props.getProperty("itemPhysicsRotationX", "90.0"));
-            itemPhysicsOffsetY = Float.parseFloat(props.getProperty("itemPhysicsOffsetY", "-0.1"));
-            itemPhysicsOffsetZ = Float.parseFloat(props.getProperty("itemPhysicsOffsetZ", "-0.2"));
+            itemPhysicsRotationX = pFloat(props, "itemPhysicsRotationX", "90.0");
+            itemPhysicsOffsetY = pFloat(props, "itemPhysicsOffsetY", "-0.1");
+            itemPhysicsOffsetZ = pFloat(props, "itemPhysicsOffsetZ", "-0.2");
             itemPhysicsFallFlips = Boolean.parseBoolean(props.getProperty("itemPhysicsFallFlips", "true"));
-            itemPhysicsFlipsPerBlock = Integer.parseInt(props.getProperty("itemPhysicsFlipsPerBlock", "2"));
+            itemPhysicsFlipsPerBlock = pInt(props, "itemPhysicsFlipsPerBlock", "2");
             isPlayerModelEnabled = Boolean.parseBoolean(props.getProperty("isPlayerModelEnabled", "false"));
-            playerModelScale = Float.parseFloat(props.getProperty("playerModelScale", "1.0"));
+            playerModelScale = pFloat(props, "playerModelScale", "1.0");
             bigItemsItemIds = props.getProperty("bigItemsItemIds", "minecraft:golden_apple");
-            bigItemsScale = Float.parseFloat(props.getProperty("bigItemsScale", "10.0"));
+            bigItemsScale = pFloat(props, "bigItemsScale", "10.0");
             isLowHealthAlarmEnabled = Boolean.parseBoolean(props.getProperty("isLowHealthAlarmEnabled", "false"));
             lowHealthAlarmSound = Boolean.parseBoolean(props.getProperty("lowHealthAlarmSound", "true"));
             lowHealthAlarmText = Boolean.parseBoolean(props.getProperty("lowHealthAlarmText", "true"));
-            lowHealthAlarmThreshold = Integer.parseInt(props.getProperty("lowHealthAlarmThreshold", "10"));
-            lowHealthTotemThreshold = Integer.parseInt(props.getProperty("lowHealthTotemThreshold", "1"));
-            lowHealthAlarmX = Integer.parseInt(props.getProperty("lowHealthAlarmX", "10"));
-            lowHealthAlarmY = Integer.parseInt(props.getProperty("lowHealthAlarmY", "10"));
-            lowHealthAlarmScale = Float.parseFloat(props.getProperty("lowHealthAlarmScale", "1.0"));
+            lowHealthAlarmThreshold = pInt(props, "lowHealthAlarmThreshold", "10");
+            lowHealthTotemThreshold = pInt(props, "lowHealthTotemThreshold", "1");
+            lowHealthAlarmX = pInt(props, "lowHealthAlarmX", "10");
+            lowHealthAlarmY = pInt(props, "lowHealthAlarmY", "10");
+            lowHealthAlarmScale = pFloat(props, "lowHealthAlarmScale", "1.0");
             lowHealthUseThemeColor = Boolean.parseBoolean(props.getProperty("lowHealthUseThemeColor", "false"));
             isPotWarningEnabled = Boolean.parseBoolean(props.getProperty("isPotWarningEnabled", "false"));
             potWarnLowPots = Boolean.parseBoolean(props.getProperty("potWarnLowPots", "true"));
-            potWarnPotThreshold = Integer.parseInt(props.getProperty("potWarnPotThreshold", "3"));
+            potWarnPotThreshold = pInt(props, "potWarnPotThreshold", "3");
             potWarnLowEffects = Boolean.parseBoolean(props.getProperty("potWarnLowEffects", "true"));
-            potWarnEffectThreshold = Integer.parseInt(props.getProperty("potWarnEffectThreshold", "400"));
+            potWarnEffectThreshold = pInt(props, "potWarnEffectThreshold", "400");
             potWarnSound = Boolean.parseBoolean(props.getProperty("potWarnSound", "true"));
             potWarnShowText = Boolean.parseBoolean(props.getProperty("potWarnShowText", "true"));
             potWarnUseThemeColor = Boolean.parseBoolean(props.getProperty("potWarnUseThemeColor", "false"));
-            potWarningX = Integer.parseInt(props.getProperty("potWarningX", "10"));
-            potWarningY = Integer.parseInt(props.getProperty("potWarningY", "30"));
-            potWarningScale = Float.parseFloat(props.getProperty("potWarningScale", "1.0"));
+            potWarningX = pInt(props, "potWarningX", "10");
+            potWarningY = pInt(props, "potWarningY", "30");
+            potWarningScale = pFloat(props, "potWarningScale", "1.0");
             isDropPreventionEnabled = Boolean.parseBoolean(props.getProperty("isDropPreventionEnabled", "false"));
             dropPreventionItems = props.getProperty("dropPreventionItems", "minecraft:totem_of_undying");
             isHitColorEnabled = Boolean.parseBoolean(props.getProperty("isHitColorEnabled", "false"));
             hitColorApplyToSelf = Boolean.parseBoolean(props.getProperty("hitColorApplyToSelf", "true"));
             hitColorApplyToArmor = Boolean.parseBoolean(props.getProperty("hitColorApplyToArmor", "true"));
             hitColorApplyToArmorStands = Boolean.parseBoolean(props.getProperty("hitColorApplyToArmorStands", "false"));
-            hitColorRed = Integer.parseInt(props.getProperty("hitColorRed", "255"));
-            hitColorGreen = Integer.parseInt(props.getProperty("hitColorGreen", "0"));
-            hitColorBlue = Integer.parseInt(props.getProperty("hitColorBlue", "0"));
-            hitColorAlpha = Integer.parseInt(props.getProperty("hitColorAlpha", "153"));
-            hitColorDuration = Integer.parseInt(props.getProperty("hitColorDuration", "10"));
-            customHitboxRange = Integer.parseInt(props.getProperty("customHitboxRange", "20"));
+            hitColorRed = pInt(props, "hitColorRed", "255");
+            hitColorGreen = pInt(props, "hitColorGreen", "0");
+            hitColorBlue = pInt(props, "hitColorBlue", "0");
+            hitColorAlpha = pInt(props, "hitColorAlpha", "153");
+            hitColorDuration = pInt(props, "hitColorDuration", "10");
+            isHurtTimeEnabled = Boolean.parseBoolean(props.getProperty("isHurtTimeEnabled", "false"));
+            isRobbedCheckEnabled = Boolean.parseBoolean(props.getProperty("isRobbedCheckEnabled", "false"));
+            robbedShowAdded = Boolean.parseBoolean(props.getProperty("robbedShowAdded", "false"));
+            isCustomHotbarEnabled = Boolean.parseBoolean(props.getProperty("isCustomHotbarEnabled", "false"));
+            customHotbarStyleSlots = Boolean.parseBoolean(props.getProperty("customHotbarStyleSlots", "true"));
+            customHotbarOpacity = pInt(props, "customHotbarOpacity", "80");
+            customHotbarStyle = pInt(props, "customHotbarStyle", "1");
+            customHotbarKeybinds = Boolean.parseBoolean(props.getProperty("customHotbarKeybinds", "true"));
+            customHotbarSmooth = Boolean.parseBoolean(props.getProperty("customHotbarSmooth", "true"));
+            customHotbarTotals = Boolean.parseBoolean(props.getProperty("customHotbarTotals", "true"));
+            customHotbarDurabilityWarn = Boolean.parseBoolean(props.getProperty("customHotbarDurabilityWarn", "true"));
+            customHotbarShowOffhand = Boolean.parseBoolean(props.getProperty("customHotbarShowOffhand", "false"));
+            customHotbarDamageTrail = Boolean.parseBoolean(props.getProperty("customHotbarDamageTrail", "true"));
+            customHotbarThemeBars = Boolean.parseBoolean(props.getProperty("customHotbarThemeBars", "false"));
+            inventoryRecipeRight = Boolean.parseBoolean(props.getProperty("inventoryRecipeRight", "false"));
+            isHotbarKeysEnabled = Boolean.parseBoolean(props.getProperty("isHotbarKeysEnabled", "false"));
+            hotbarKeysScale = pFloat(props, "hotbarKeysScale", "0.7");
+            hotbarKeysColor = pInt(props, "hotbarKeysColor", "16777215");
+            hotbarKeysShadow = Boolean.parseBoolean(props.getProperty("hotbarKeysShadow", "true"));
+            chatPeekKey = pInt(props, "chatPeekKey", "90");
+            chatPeekMode = pInt(props, "chatPeekMode", "0");
+            chatPeekOpacity = pInt(props, "chatPeekOpacity", "80");
+            isChatMessageHeadsEnabled = Boolean.parseBoolean(props.getProperty("isChatMessageHeadsEnabled", "false"));
+            isContainerSearchEnabled = Boolean.parseBoolean(props.getProperty("isContainerSearchEnabled", "true"));
+            containerSearchDarkness = pInt(props, "containerSearchDarkness", "75");
+            isHealCounterEnabled = Boolean.parseBoolean(props.getProperty("isHealCounterEnabled", "false"));
+            healCounterPotions = Boolean.parseBoolean(props.getProperty("healCounterPotions", "true"));
+            healCounterSoups = Boolean.parseBoolean(props.getProperty("healCounterSoups", "true"));
+            healCounterHideEmpty = Boolean.parseBoolean(props.getProperty("healCounterHideEmpty", "false"));
+            healCounterTheme = pInt(props, "healCounterTheme", "0");
+            healCounterOpacity = pInt(props, "healCounterOpacity", "60");
+            healCounterX = pInt(props, "healCounterX", "10");
+            healCounterY = pInt(props, "healCounterY", "200");
+            healCounterScale = pFloat(props, "healCounterScale", "1.0");
+            isItemNotifEnabled = Boolean.parseBoolean(props.getProperty("isItemNotifEnabled", "false"));
+            itemNotifIcon = Boolean.parseBoolean(props.getProperty("itemNotifIcon", "true"));
+            itemNotifName = Boolean.parseBoolean(props.getProperty("itemNotifName", "true"));
+            itemNotifAmount = Boolean.parseBoolean(props.getProperty("itemNotifAmount", "true"));
+            itemNotifEnchants = Boolean.parseBoolean(props.getProperty("itemNotifEnchants", "true"));
+            itemNotifDurability = Boolean.parseBoolean(props.getProperty("itemNotifDurability", "true"));
+            itemNotifMerge = Boolean.parseBoolean(props.getProperty("itemNotifMerge", "true"));
+            itemNotifDuration = pInt(props, "itemNotifDuration", "3");
+            itemNotifMax = pInt(props, "itemNotifMax", "5");
+            itemNotifTheme = pInt(props, "itemNotifTheme", "0");
+            itemNotifAnimation = pInt(props, "itemNotifAnimation", "0");
+            itemNotifOpacity = pInt(props, "itemNotifOpacity", "75");
+            itemNotifX = pInt(props, "itemNotifX", "10");
+            itemNotifY = pInt(props, "itemNotifY", "160");
+            itemNotifScale = pFloat(props, "itemNotifScale", "1.0");
+            isActionDelayEnabled = Boolean.parseBoolean(props.getProperty("isActionDelayEnabled", "false"));
+            actionDelayPlace = Boolean.parseBoolean(props.getProperty("actionDelayPlace", "true"));
+            actionDelayBreak = Boolean.parseBoolean(props.getProperty("actionDelayBreak", "true"));
+            actionDelayAttack = Boolean.parseBoolean(props.getProperty("actionDelayAttack", "true"));
+            actionDelayUse = Boolean.parseBoolean(props.getProperty("actionDelayUse", "true"));
+            actionDelayMode = pInt(props, "actionDelayMode", "2");
+            actionDelayTheme = pInt(props, "actionDelayTheme", "0");
+            actionDelayAnimation = pInt(props, "actionDelayAnimation", "1");
+            actionDelayMaxHistory = pInt(props, "actionDelayMaxHistory", "4");
+            actionDelayFadeDelay = pInt(props, "actionDelayFadeDelay", "10");
+            actionDelayOpacity = pInt(props, "actionDelayOpacity", "50");
+            actionDelayDynamicColors = Boolean.parseBoolean(props.getProperty("actionDelayDynamicColors", "false"));
+            actionDelayIcons = Boolean.parseBoolean(props.getProperty("actionDelayIcons", "true"));
+            actionDelayLabels = Boolean.parseBoolean(props.getProperty("actionDelayLabels", "true"));
+            actionDelayX = pInt(props, "actionDelayX", "10");
+            actionDelayY = pInt(props, "actionDelayY", "260");
+            actionDelayScale = pFloat(props, "actionDelayScale", "0.8");
+            isGroundDistEnabled = Boolean.parseBoolean(props.getProperty("isGroundDistEnabled", "false"));
+            groundDistOnlyInAir = Boolean.parseBoolean(props.getProperty("groundDistOnlyInAir", "false"));
+            groundDistLabel = Boolean.parseBoolean(props.getProperty("groundDistLabel", "true"));
+            groundDistColors = Boolean.parseBoolean(props.getProperty("groundDistColors", "true"));
+            groundDistDecimals = pInt(props, "groundDistDecimals", "1");
+            groundDistTheme = pInt(props, "groundDistTheme", "0");
+            groundDistOpacity = pInt(props, "groundDistOpacity", "60");
+            groundDistX = pInt(props, "groundDistX", "10");
+            groundDistY = pInt(props, "groundDistY", "230");
+            groundDistScale = pFloat(props, "groundDistScale", "1.0");
+            hurtTimeColor = pInt(props, "hurtTimeColor", String.valueOf(0x8A2BE2));
+            hurtTimeAlpha = pInt(props, "hurtTimeAlpha", "160");
+            hurtTimePlayers = Boolean.parseBoolean(props.getProperty("hurtTimePlayers", "true"));
+            hurtTimeMobs = Boolean.parseBoolean(props.getProperty("hurtTimeMobs", "true"));
+            hurtTimeSelf = Boolean.parseBoolean(props.getProperty("hurtTimeSelf", "false"));
+            hurtTimeArmor = Boolean.parseBoolean(props.getProperty("hurtTimeArmor", "true"));
+            isHandShaderEnabled = Boolean.parseBoolean(props.getProperty("isHandShaderEnabled", "false"));
+            handShaderColor = pInt(props, "handShaderColor", String.valueOf(0x3C8CFF));
+            handShaderAlpha = pInt(props, "handShaderAlpha", "150");
+            handShaderTextured = Boolean.parseBoolean(props.getProperty("handShaderTextured", "false"));
+            handShaderGradient = Boolean.parseBoolean(props.getProperty("handShaderGradient", "true"));
+            handShaderColor2 = pInt(props, "handShaderColor2", String.valueOf(0xA6E4FF));
+            handShaderOutline = Boolean.parseBoolean(props.getProperty("handShaderOutline", "true"));
+            handShaderLineWidth = pFloat(props, "handShaderLineWidth", "1.5");
+            handShaderArm = Boolean.parseBoolean(props.getProperty("handShaderArm", "true"));
+            handShaderItems = Boolean.parseBoolean(props.getProperty("handShaderItems", "true"));
+            handShaderRainbow = Boolean.parseBoolean(props.getProperty("handShaderRainbow", "false"));
+            handShaderStyle = Math.max(0, Math.min(com.voidcyan.client.module.PlayerShaderFill.STYLES.length - 1, pInt(props, "handShaderStyle", "0")));
+            isPlayerShaderEnabled = Boolean.parseBoolean(props.getProperty("isPlayerShaderEnabled", "false"));
+            guiAtmosphere = pInt(props, "guiAtmosphere", "1");
+            // Older configs had no switch: the 3D type always showed its backdrop.
+            guiAtmosphereEnabled = Boolean.parseBoolean(props.getProperty("guiAtmosphereEnabled", String.valueOf(guiType == 3)));
+            guiCursorLight = Boolean.parseBoolean(props.getProperty("guiCursorLight", "true"));
+            guiParallax = Boolean.parseBoolean(props.getProperty("guiParallax", "true"));
+            guiCursorLightColor = pInt(props, "guiCursorLightColor", "-1");
+            guiEnvironment = Math.max(0, Math.min(7, pInt(props, "guiEnvironment", "0")));
+            guiAtmoOpacity = Math.max(0, Math.min(100, pInt(props, "guiAtmoOpacity", "100")));
+            guiEnvOpacity = Math.max(0, Math.min(100, pInt(props, "guiEnvOpacity", "100")));
+            guiCardOpacity = Math.max(0, Math.min(100, pInt(props, "guiCardOpacity", "58")));
+            isWorldEnvEnabled = Boolean.parseBoolean(props.getProperty("isWorldEnvEnabled", "false"));
+            worldEnvType = pInt(props, "worldEnvType", "1");
+            worldEnvRate = Math.max(1, Math.min(100, pInt(props, "worldEnvRate", "30")));
+            worldEnvRadius = pInt(props, "worldEnvRadius", "14");
+            // Old configs had a Fog on/off switch: on becomes Custom, off becomes Auto
+            worldEnvFogMode = props.containsKey("worldEnvFogMode") ? Math.max(0, Math.min(2, pInt(props, "worldEnvFogMode", "1")))
+               : Boolean.parseBoolean(props.getProperty("worldEnvFog", "false")) ? 2 : 1;
+            worldEnvWind = Math.max(0, Math.min(100, pInt(props, "worldEnvWind", "30")));
+            worldEnvSize = Math.max(25, Math.min(300, pInt(props, "worldEnvSize", "100")));
+            worldEnvSounds = Boolean.parseBoolean(props.getProperty("worldEnvSounds", "true"));
+            worldEnvPuddles = Boolean.parseBoolean(props.getProperty("worldEnvPuddles", "true"));
+            worldEnvFogRadius = Math.max(4, Math.min(512, pInt(props, "worldEnvFogRadius", "48")));
+            worldEnvFogColor = pInt(props, "worldEnvFogColor", String.valueOf(0xC9B8D6));
+            playerShaderColor = pInt(props, "playerShaderColor", String.valueOf(0xFF9A3C));
+            playerShaderSelf = Boolean.parseBoolean(props.getProperty("playerShaderSelf", "false"));
+            playerShaderRainbow = Boolean.parseBoolean(props.getProperty("playerShaderRainbow", "false"));
+            playerShaderRange = Math.max(1, Math.min(PLAYER_SHADER_ANY, pInt(props, "playerShaderRange", String.valueOf(PLAYER_SHADER_ANY))));
+            customHitboxRange = pInt(props, "customHitboxRange", "20");
             isTotemPopColorEnabled = Boolean.parseBoolean(props.getProperty("isTotemPopColorEnabled", "false"));
             totemPopColorDetectSelf = Boolean.parseBoolean(props.getProperty("totemPopColorDetectSelf", "true"));
             totemPopColorDetectOthers = Boolean.parseBoolean(props.getProperty("totemPopColorDetectOthers", "true"));
             totemPopColorApplyToArmor = Boolean.parseBoolean(props.getProperty("totemPopColorApplyToArmor", "true"));
             totemPopColorApplyToArmorStands = Boolean.parseBoolean(props.getProperty("totemPopColorApplyToArmorStands", "false"));
-            totemPopColorRed = Integer.parseInt(props.getProperty("totemPopColorRed", "255"));
-            totemPopColorGreen = Integer.parseInt(props.getProperty("totemPopColorGreen", "215"));
-            totemPopColorBlue = Integer.parseInt(props.getProperty("totemPopColorBlue", "0"));
-            totemPopColorAlpha = Integer.parseInt(props.getProperty("totemPopColorAlpha", "153"));
-            totemPopColorDuration = Integer.parseInt(props.getProperty("totemPopColorDuration", "20"));
+            totemPopColorRed = pInt(props, "totemPopColorRed", "255");
+            totemPopColorGreen = pInt(props, "totemPopColorGreen", "215");
+            totemPopColorBlue = pInt(props, "totemPopColorBlue", "0");
+            totemPopColorAlpha = pInt(props, "totemPopColorAlpha", "153");
+            totemPopColorDuration = pInt(props, "totemPopColorDuration", "20");
             isDamageColorEnabled = Boolean.parseBoolean(props.getProperty("isDamageColorEnabled", "false"));
             damageColorApplyToSelf = Boolean.parseBoolean(props.getProperty("damageColorApplyToSelf", "true"));
             damageColorApplyToPlayers = Boolean.parseBoolean(props.getProperty("damageColorApplyToPlayers", "false"));
             damageColorApplyToEntities = Boolean.parseBoolean(props.getProperty("damageColorApplyToEntities", "false"));
             damageColorApplyToArmor = Boolean.parseBoolean(props.getProperty("damageColorApplyToArmor", "true"));
             damageColorApplyToArmorStands = Boolean.parseBoolean(props.getProperty("damageColorApplyToArmorStands", "false"));
-            damageColorRed = Integer.parseInt(props.getProperty("damageColorRed", "255"));
-            damageColorGreen = Integer.parseInt(props.getProperty("damageColorGreen", "0"));
-            damageColorBlue = Integer.parseInt(props.getProperty("damageColorBlue", "0"));
-            damageColorAlpha = Integer.parseInt(props.getProperty("damageColorAlpha", "100"));
-            damageColorDuration = Integer.parseInt(props.getProperty("damageColorDuration", "10"));
-            isCustomHitboxDynamic = Boolean.parseBoolean(props.getProperty("isCustomHitboxDynamic", "false"));
+            damageColorRed = pInt(props, "damageColorRed", "255");
+            damageColorGreen = pInt(props, "damageColorGreen", "0");
+            damageColorBlue = pInt(props, "damageColorBlue", "0");
+            damageColorAlpha = pInt(props, "damageColorAlpha", "100");
+            damageColorDuration = pInt(props, "damageColorDuration", "10");
             hitboxCornersOnly = Boolean.parseBoolean(props.getProperty("hitboxCornersOnly", "false"));
-            hitboxCornerLength = Float.parseFloat(props.getProperty("hitboxCornerLength", "0.25"));
-            hitboxRed = Integer.parseInt(props.getProperty("hitboxRed", "255"));
-            hitboxGreen = Integer.parseInt(props.getProperty("hitboxGreen", "0"));
-            hitboxBlue = Integer.parseInt(props.getProperty("hitboxBlue", "0"));
-            hitboxThickness = Float.parseFloat(props.getProperty("hitboxThickness", "2.0"));
-            hitboxShowCrystal = Boolean.parseBoolean(props.getProperty("hitboxShowCrystal", "true"));
-            crystalHitboxRed = Integer.parseInt(props.getProperty("crystalHitboxRed", "0"));
-            crystalHitboxGreen = Integer.parseInt(props.getProperty("crystalHitboxGreen", "200"));
-            crystalHitboxBlue = Integer.parseInt(props.getProperty("crystalHitboxBlue", "255"));
-            isDamageHeartsEnabled = Boolean.parseBoolean(props.getProperty("isDamageHeartsEnabled", "false"));
-            isHealthIndicatorsEnabled = Boolean.parseBoolean(props.getProperty("isHealthIndicatorsEnabled", "false"));
-            healthIndicatorsMode = Integer.parseInt(props.getProperty("healthIndicatorsMode", "0"));
-            healthIndicatorsType = Integer.parseInt(props.getProperty("healthIndicatorsType", "0"));
-            healthIndicatorsFuseAbsorption = Boolean.parseBoolean(props.getProperty("healthIndicatorsFuseAbsorption", "true"));
-            healthIndicatorsRange = Integer.parseInt(props.getProperty("healthIndicatorsRange", "20"));
-            targetIndicatorMaxReach = Float.parseFloat(props.getProperty("targetIndicatorMaxReach", "64.0"));
-            targetIndicatorSpinning = Boolean.parseBoolean(props.getProperty("targetIndicatorSpinning", "true"));
-            isHurtcamEnabled = Boolean.parseBoolean(props.getProperty("isHurtcamEnabled", "true"));
-            isPortalEnabled = Boolean.parseBoolean(props.getProperty("isPortalEnabled", "true"));
-            isPumpkinEnabled = Boolean.parseBoolean(props.getProperty("isPumpkinEnabled", "true"));
-            isWaterFogEnabled = Boolean.parseBoolean(props.getProperty("isWaterFogEnabled", "true"));
-            isFireEnabled = Boolean.parseBoolean(props.getProperty("isFireEnabled", "true"));
+            hitboxCornerLength = pFloat(props, "hitboxCornerLength", "0.25");
             isViewModelEnabled = Boolean.parseBoolean(props.getProperty("isViewModelEnabled", "false"));
-            isMainHandViewModelEnabled = Boolean.parseBoolean(props.getProperty("isMainHandViewModelEnabled", "false"));
-            isOffHandViewModelEnabled = Boolean.parseBoolean(props.getProperty("isOffHandViewModelEnabled", "false"));
+            isMainHandViewModelEnabled = Boolean.parseBoolean(props.getProperty("vmMainHandOn", "true"));
+            isOffHandViewModelEnabled = Boolean.parseBoolean(props.getProperty("vmOffHandOn", "true"));
             mainHandGlobal = VoidCyanClient.ViewModelSettings.deserialize(props.getProperty("mainHandGlobal", "true,0,0,0,0,0,0,1"));
             offHandGlobal = VoidCyanClient.ViewModelSettings.deserialize(props.getProperty("offHandGlobal", "true,0,0,0,0,0,0,1"));
             mainHandItemOverrides.clear();
@@ -1689,27 +2165,28 @@ public class VoidCyanClient implements ClientModInitializer {
             }
 
             isItemAnimationsEnabled = Boolean.parseBoolean(props.getProperty("isItemAnimationsEnabled", "false"));
-            itemAnimationMode = Integer.parseInt(props.getProperty("itemAnimationMode", "0"));
-            customSwingPitch = Float.parseFloat(props.getProperty("customSwingPitch", "-20.0"));
-            customSwingYaw = Float.parseFloat(props.getProperty("customSwingYaw", "-40.0"));
-            customSwingRoll = Float.parseFloat(props.getProperty("customSwingRoll", "20.0"));
+            itemAnimationMode = pInt(props, "itemAnimationMode", "0");
+            itemAnimationSwingDuration = Math.max(25, Math.min(300, pInt(props, "itemAnimationSwingDuration", "100")));
+            customSwingPitch = pFloat(props, "customSwingPitch", "-20.0");
+            customSwingYaw = pFloat(props, "customSwingYaw", "-40.0");
+            customSwingRoll = pFloat(props, "customSwingRoll", "20.0");
             isCustomFovEnabled = Boolean.parseBoolean(props.getProperty("isCustomFovEnabled", "false"));
-            customFov = Integer.parseInt(props.getProperty("customFov", "110"));
+            customFov = pInt(props, "customFov", "110");
             isComboCounterEnabled = Boolean.parseBoolean(props.getProperty("isComboCounterEnabled", "false"));
-            comboCounterX = Integer.parseInt(props.getProperty("comboCounterX", "10"));
-            comboCounterY = Integer.parseInt(props.getProperty("comboCounterY", "250"));
-            comboCounterScale = Float.parseFloat(props.getProperty("comboCounterScale", "1.0"));
-            comboResetKeybind = Integer.parseInt(props.getProperty("comboResetKeybind", "0"));
-            comboTimeout = Integer.parseInt(props.getProperty("comboTimeout", "2000"));
-            comboVersion = Integer.parseInt(props.getProperty("comboVersion", "0"));
+            comboCounterX = pInt(props, "comboCounterX", "10");
+            comboCounterY = pInt(props, "comboCounterY", "250");
+            comboCounterScale = pFloat(props, "comboCounterScale", "1.0");
+            comboResetKeybind = pInt(props, "comboResetKeybind", "0");
+            comboTimeout = pInt(props, "comboTimeout", "2000");
+            comboVersion = pInt(props, "comboVersion", "0");
             isPingDisplayEnabled = Boolean.parseBoolean(props.getProperty("isPingDisplayEnabled", "false"));
-            pingDisplayX = Integer.parseInt(props.getProperty("pingDisplayX", "10"));
-            pingDisplayY = Integer.parseInt(props.getProperty("pingDisplayY", "280"));
-            pingDisplayScale = Float.parseFloat(props.getProperty("pingDisplayScale", "1.0"));
+            pingDisplayX = pInt(props, "pingDisplayX", "10");
+            pingDisplayY = pInt(props, "pingDisplayY", "280");
+            pingDisplayScale = pFloat(props, "pingDisplayScale", "1.0");
             isActionBarEnabled = Boolean.parseBoolean(props.getProperty("isActionBarEnabled", "false"));
-            actionBarX = Integer.parseInt(props.getProperty("actionBarX", "130"));
-            actionBarY = Integer.parseInt(props.getProperty("actionBarY", "310"));
-            actionBarScale = Float.parseFloat(props.getProperty("actionBarScale", "1.0"));
+            actionBarX = pInt(props, "actionBarX", "130");
+            actionBarY = pInt(props, "actionBarY", "310");
+            actionBarScale = pFloat(props, "actionBarScale", "1.0");
             isHurtcamEnabled = Boolean.parseBoolean(props.getProperty("isHurtcamEnabled", "true"));
             isPumpkinEnabled = Boolean.parseBoolean(props.getProperty("isPumpkinEnabled", "true"));
             isWaterFogEnabled = Boolean.parseBoolean(props.getProperty("isWaterFogEnabled", "true"));
@@ -1722,15 +2199,20 @@ public class VoidCyanClient implements ClientModInitializer {
             isDamageParticlesEnabled = Boolean.parseBoolean(props.getProperty("isDamageParticlesEnabled", "true"));
             isChatHeadsEnabled = Boolean.parseBoolean(props.getProperty("isChatHeadsEnabled", "false"));
             isShulkerPreviewEnabled = Boolean.parseBoolean(props.getProperty("isShulkerPreviewEnabled", "false"));
-            shulkerPreviewKey = Integer.parseInt(props.getProperty("shulkerPreviewKey", "340"));
-            shulkerPreviewLockKey = Integer.parseInt(props.getProperty("shulkerPreviewLockKey", "341"));
+            shulkerPreviewKey = pInt(props, "shulkerPreviewKey", "340");
+            shulkerPreviewNeedKey = Boolean.parseBoolean(props.getProperty("shulkerPreviewHoldOnly", "true"));
+            shulkerPreviewLockKey = pInt(props, "shulkerPreviewLockKey", "341");
             isChatModuleEnabled = Boolean.parseBoolean(props.getProperty("isChatModuleEnabled", "false"));
+            chatEditHud = Boolean.parseBoolean(props.getProperty("chatEditHud", "false"));
+            chatHudX = pInt(props, "chatHudX", "2");
+            chatHudY = pInt(props, "chatHudY", "-1");
+            chatHudScale = Math.max(0.4F, Math.min(4.0F, pFloat(props, "chatHudScale", "1.6")));
             isChatUnlimitedHistoryEnabled = Boolean.parseBoolean(props.getProperty("isChatUnlimitedHistoryEnabled", "false"));
             isChatRangeFilterEnabled = Boolean.parseBoolean(props.getProperty("isChatRangeFilterEnabled", "false"));
-            chatRangeFilterDistance = Integer.parseInt(props.getProperty("chatRangeFilterDistance", "64"));
+            chatRangeFilterDistance = Math.max(1, Math.min(256, pInt(props, "chatRangeFilterDistance", "64")));
             isChatBubblesEnabled = Boolean.parseBoolean(props.getProperty("isChatBubblesEnabled", "false"));
             isChatRepeatCompactEnabled = Boolean.parseBoolean(props.getProperty("isChatRepeatCompactEnabled", "false"));
-            chatRepeatCountColor = Integer.parseInt(props.getProperty("chatRepeatCountColor", "11184810"));
+            chatRepeatCountColor = pInt(props, "chatRepeatCountColor", "11184810");
             isHarmfulWordFilterEnabled = Boolean.parseBoolean(props.getProperty("isHarmfulWordFilterEnabled", "false"));
             harmfulWordsList = props.getProperty("harmfulWordsList", "");
             isNotificationsEnabled = Boolean.parseBoolean(props.getProperty("isNotificationsEnabled", "true"));
@@ -1738,393 +2220,362 @@ public class VoidCyanClient implements ClientModInitializer {
             isNotificationsAnimEnabled = Boolean.parseBoolean(props.getProperty("isNotificationsAnimEnabled", "true"));
 
             try {
-               notificationsAnimDirection = Integer.parseInt(props.getProperty("notificationsAnimDirection", "0"));
+               notificationsAnimDirection = pInt(props, "notificationsAnimDirection", "0");
             } catch (Exception var9) {
             }
 
-            notificationsX = Integer.parseInt(props.getProperty("notificationsX", "10"));
-            notificationsY = Integer.parseInt(props.getProperty("notificationsY", "100"));
-            notificationsScale = Float.parseFloat(props.getProperty("notificationsScale", "1.0"));
+            notificationsX = pInt(props, "notificationsX", "10");
+            notificationsY = pInt(props, "notificationsY", "100");
+            notificationsScale = pFloat(props, "notificationsScale", "1.0");
             isSpeedDisplayEnabled = Boolean.parseBoolean(props.getProperty("isSpeedDisplayEnabled", "false"));
-            speedDisplayX = Integer.parseInt(props.getProperty("speedDisplayX", "10"));
-            speedDisplayY = Integer.parseInt(props.getProperty("speedDisplayY", "10"));
-            speedDisplayScale = Float.parseFloat(props.getProperty("speedDisplayScale", "1.0"));
+            speedDisplayX = pInt(props, "speedDisplayX", "10");
+            speedDisplayY = pInt(props, "speedDisplayY", "10");
+            speedDisplayScale = pFloat(props, "speedDisplayScale", "1.0");
             isBiomeDisplayEnabled = Boolean.parseBoolean(props.getProperty("isBiomeDisplayEnabled", "false"));
-            biomeDisplayX = Integer.parseInt(props.getProperty("biomeDisplayX", "10"));
-            biomeDisplayY = Integer.parseInt(props.getProperty("biomeDisplayY", "10"));
-            biomeDisplayScale = Float.parseFloat(props.getProperty("biomeDisplayScale", "1.0"));
+            biomeDisplayX = pInt(props, "biomeDisplayX", "10");
+            biomeDisplayY = pInt(props, "biomeDisplayY", "10");
+            biomeDisplayScale = pFloat(props, "biomeDisplayScale", "1.0");
             isEntityCounterEnabled = Boolean.parseBoolean(props.getProperty("isEntityCounterEnabled", "false"));
-            entityCounterX = Integer.parseInt(props.getProperty("entityCounterX", "10"));
-            entityCounterY = Integer.parseInt(props.getProperty("entityCounterY", "400"));
-            entityCounterScale = Float.parseFloat(props.getProperty("entityCounterScale", "1.0"));
+            entityCounterX = pInt(props, "entityCounterX", "10");
+            entityCounterY = pInt(props, "entityCounterY", "400");
+            entityCounterScale = pFloat(props, "entityCounterScale", "1.0");
             entityCounterCurrentChunkOnly = Boolean.parseBoolean(props.getProperty("entityCounterCurrentChunkOnly", "false"));
             entityCounterShowPlayers = Boolean.parseBoolean(props.getProperty("entityCounterShowPlayers", "true"));
             entityCounterShowHostile = Boolean.parseBoolean(props.getProperty("entityCounterShowHostile", "true"));
             entityCounterShowAnimals = Boolean.parseBoolean(props.getProperty("entityCounterShowAnimals", "true"));
             entityCounterShowItems = Boolean.parseBoolean(props.getProperty("entityCounterShowItems", "true"));
             entityCounterShowTotal = Boolean.parseBoolean(props.getProperty("entityCounterShowTotal", "true"));
+            isDonutRegionsEnabled = Boolean.parseBoolean(props.getProperty("isDonutRegionsEnabled", "false"));
+            donutRegionsX = pInt(props, "donutRegionsX", "10");
+            donutRegionsY = pInt(props, "donutRegionsY", "10");
+            donutRegionsScale = pFloat(props, "donutRegionsScale", "1.0");
+            donutRegionsShowLegend = Boolean.parseBoolean(props.getProperty("donutRegionsShowLegend", "true"));
+            donutRegionsShowCoords = Boolean.parseBoolean(props.getProperty("donutRegionsShowCoords", "true"));
             isIrlClockEnabled = Boolean.parseBoolean(props.getProperty("isIrlClockEnabled", "false"));
             isIrlDateEnabled = Boolean.parseBoolean(props.getProperty("isIrlDateEnabled", "false"));
             isIrlClock24Hour = Boolean.parseBoolean(props.getProperty("isIrlClock24Hour", "false"));
-            irlClockX = Integer.parseInt(props.getProperty("irlClockX", "10"));
-            irlClockY = Integer.parseInt(props.getProperty("irlClockY", "10"));
-            irlClockScale = Float.parseFloat(props.getProperty("irlClockScale", "1.0"));
+            irlClockX = pInt(props, "irlClockX", "10");
+            irlClockY = pInt(props, "irlClockY", "10");
+            irlClockScale = pFloat(props, "irlClockScale", "1.0");
             isTotemCounterEnabled = Boolean.parseBoolean(props.getProperty("isTotemCounterEnabled", "false"));
-            totemCounterX = Integer.parseInt(props.getProperty("totemCounterX", "10"));
-            totemCounterY = Integer.parseInt(props.getProperty("totemCounterY", "10"));
-            totemCounterScale = Float.parseFloat(props.getProperty("totemCounterScale", "1.0"));
+            totemCounterX = pInt(props, "totemCounterX", "10");
+            totemCounterY = pInt(props, "totemCounterY", "10");
+            totemCounterScale = pFloat(props, "totemCounterScale", "1.0");
             isArrayListEnabled = Boolean.parseBoolean(props.getProperty("isArrayListEnabled", "false"));
-            arrayListSortMode = Integer.parseInt(props.getProperty("arrayListSortMode", "0"));
-            arrayListX = Integer.parseInt(props.getProperty("arrayListX", "320"));
-            arrayListY = Integer.parseInt(props.getProperty("arrayListY", "50"));
-            arrayListScale = Float.parseFloat(props.getProperty("arrayListScale", "1.0"));
+            arrayListSortMode = pInt(props, "arrayListSortMode", "0");
+            arrayListX = pInt(props, "arrayListX", "320");
+            arrayListY = pInt(props, "arrayListY", "50");
+            arrayListScale = pFloat(props, "arrayListScale", "1.0");
             arrayListBackground = Boolean.parseBoolean(props.getProperty("arrayListBackground", "true"));
             isArrowCounterEnabled = Boolean.parseBoolean(props.getProperty("isArrowCounterEnabled", "false"));
-            arrowCounterX = Integer.parseInt(props.getProperty("arrowCounterX", "10"));
-            arrowCounterY = Integer.parseInt(props.getProperty("arrowCounterY", "10"));
-            arrowCounterScale = Float.parseFloat(props.getProperty("arrowCounterScale", "1.0"));
+            arrowCounterX = pInt(props, "arrowCounterX", "10");
+            arrowCounterY = pInt(props, "arrowCounterY", "10");
+            arrowCounterScale = pFloat(props, "arrowCounterScale", "1.0");
             isReachDisplayEnabled = Boolean.parseBoolean(props.getProperty("isReachDisplayEnabled", "false"));
-            reachDisplayX = Integer.parseInt(props.getProperty("reachDisplayX", "10"));
-            reachDisplayY = Integer.parseInt(props.getProperty("reachDisplayY", "10"));
-            reachDisplayScale = Float.parseFloat(props.getProperty("reachDisplayScale", "1.0"));
+            reachDisplayX = pInt(props, "reachDisplayX", "10");
+            reachDisplayY = pInt(props, "reachDisplayY", "10");
+            reachDisplayScale = pFloat(props, "reachDisplayScale", "1.0");
             isServerInfoEnabled = Boolean.parseBoolean(props.getProperty("isServerInfoEnabled", "false"));
-            serverInfoX = Integer.parseInt(props.getProperty("serverInfoX", "10"));
-            serverInfoY = Integer.parseInt(props.getProperty("serverInfoY", "300"));
-            serverInfoScale = Float.parseFloat(props.getProperty("serverInfoScale", "1.0"));
+            serverInfoX = pInt(props, "serverInfoX", "10");
+            serverInfoY = pInt(props, "serverInfoY", "300");
+            serverInfoScale = pFloat(props, "serverInfoScale", "1.0");
             isPackDisplayEnabled = Boolean.parseBoolean(props.getProperty("isPackDisplayEnabled", "false"));
-            packDisplayX = Integer.parseInt(props.getProperty("packDisplayX", "10"));
-            packDisplayY = Integer.parseInt(props.getProperty("packDisplayY", "310"));
-            packDisplayScale = Float.parseFloat(props.getProperty("packDisplayScale", "1.0"));
+            packDisplayX = pInt(props, "packDisplayX", "10");
+            packDisplayY = pInt(props, "packDisplayY", "310");
+            packDisplayScale = pFloat(props, "packDisplayScale", "1.0");
             isBlockIndicatorEnabled = Boolean.parseBoolean(props.getProperty("isBlockIndicatorEnabled", "false"));
-            blockIndicatorX = Integer.parseInt(props.getProperty("blockIndicatorX", "10"));
-            blockIndicatorY = Integer.parseInt(props.getProperty("blockIndicatorY", "340"));
-            blockIndicatorScale = Float.parseFloat(props.getProperty("blockIndicatorScale", "1.0"));
+            blockIndicatorX = pInt(props, "blockIndicatorX", "10");
+            blockIndicatorY = pInt(props, "blockIndicatorY", "340");
+            blockIndicatorScale = pFloat(props, "blockIndicatorScale", "1.0");
             BlockIndicatorManager.load(props);
+            com.voidcyan.client.module.ChatPlus.load(props);
+            com.voidcyan.client.module.SuppliesHud.load(props);
+            com.voidcyan.client.module.ElytraHud.load(props);
+            com.voidcyan.client.module.PopTags.load(props);
+            com.voidcyan.client.module.ShieldTimer.load(props);
+            com.voidcyan.client.module.KillFeed.load(props);
+            com.voidcyan.client.module.KillStreak.load(props);
+            com.voidcyan.client.module.LightLevelOverlay.load(props);
+            com.voidcyan.client.module.SessionRecap.load(props);
             isCustomCrosshairEnabled = Boolean.parseBoolean(props.getProperty("isCustomCrosshairEnabled", "false"));
-            crosshairStyle = Integer.parseInt(props.getProperty("crosshairStyle", "0"));
-            crosshairRed = Integer.parseInt(props.getProperty("crosshairRed", "255"));
-            crosshairGreen = Integer.parseInt(props.getProperty("crosshairGreen", "255"));
-            crosshairBlue = Integer.parseInt(props.getProperty("crosshairBlue", "255"));
-            crosshairAlpha = Integer.parseInt(props.getProperty("crosshairAlpha", "255"));
-            crosshairSize = Integer.parseInt(props.getProperty("crosshairSize", "5"));
-            crosshairThickness = Integer.parseInt(props.getProperty("crosshairThickness", "1"));
+            crosshairStyle = pInt(props, "crosshairStyle", "0");
+            crosshairPixels = props.getProperty("crosshairPixels", "");
+            crosshairElytra = Boolean.parseBoolean(props.getProperty("crosshairElytra", "true"));
+            com.voidcyan.client.module.CrosshairTargets.load(props);
+            crosshairRed = pInt(props, "crosshairRed", "255");
+            crosshairGreen = pInt(props, "crosshairGreen", "255");
+            crosshairBlue = pInt(props, "crosshairBlue", "255");
+            crosshairAlpha = pInt(props, "crosshairAlpha", "255");
+            crosshairSize = pInt(props, "crosshairSize", "5");
+            crosshairThickness = pInt(props, "crosshairThickness", "1");
             crosshairDot = Boolean.parseBoolean(props.getProperty("crosshairDot", "false"));
             isCustomF3Enabled = Boolean.parseBoolean(props.getProperty("isCustomF3Enabled", "false"));
             isDeathInfoEnabled = Boolean.parseBoolean(props.getProperty("isDeathInfoEnabled", "false"));
             deathInfoShowOnScreen = Boolean.parseBoolean(props.getProperty("deathInfoShowOnScreen", "true"));
-            deathInfoX = Integer.parseInt(props.getProperty("deathInfoX", "10"));
-            deathInfoY = Integer.parseInt(props.getProperty("deathInfoY", "370"));
-            deathInfoScale = Float.parseFloat(props.getProperty("deathInfoScale", "1.0"));
-            lastDeathX = Integer.parseInt(props.getProperty("lastDeathX", "0"));
-            lastDeathY = Integer.parseInt(props.getProperty("lastDeathY", "0"));
-            lastDeathZ = Integer.parseInt(props.getProperty("lastDeathZ", "0"));
+            deathInfoX = pInt(props, "deathInfoX", "10");
+            deathInfoY = pInt(props, "deathInfoY", "370");
+            deathInfoScale = pFloat(props, "deathInfoScale", "1.0");
+            lastDeathX = pInt(props, "lastDeathX", "0");
+            lastDeathY = pInt(props, "lastDeathY", "0");
+            lastDeathZ = pInt(props, "lastDeathZ", "0");
             lastDeathDimension = props.getProperty("lastDeathDimension", "");
-            lastDeathTime = Long.parseLong(props.getProperty("lastDeathTime", "0"));
+            lastDeathTime = pLong(props, "lastDeathTime", "0");
             hasDeathInfo = Boolean.parseBoolean(props.getProperty("hasDeathInfo", "false"));
             isWaypointsEnabled = Boolean.parseBoolean(props.getProperty("isWaypointsEnabled", "false"));
+            waypointBeams = Boolean.parseBoolean(props.getProperty("waypointBeams", "true"));
+            waypointHighlight = Boolean.parseBoolean(props.getProperty("waypointHighlight", "true"));
+            waypointAnimate = Boolean.parseBoolean(props.getProperty("waypointAnimate", "true"));
+            waypointMarkers = Boolean.parseBoolean(props.getProperty("waypointMarkers", "true"));
+            waypointArrows = Boolean.parseBoolean(props.getProperty("waypointArrows", "true"));
+            waypointNames = Boolean.parseBoolean(props.getProperty("waypointNames", "true"));
+            waypointCoordsOnLook = Boolean.parseBoolean(props.getProperty("waypointCoordsOnLook", "true"));
+            waypointOnlyLook = Boolean.parseBoolean(props.getProperty("waypointOnlyLook", "true"));
+            waypointMarkerScale = Math.max(50, Math.min(200, pInt(props, "waypointMarkerScale", "100")));
+            waypointBeamWidth = Math.max(50, Math.min(300, pInt(props, "waypointBeamWidth", "100")));
+            waypointMaxDistance = Math.max(0, pInt(props, "waypointMaxDistance", "0"));
             isTpsDisplayEnabled = Boolean.parseBoolean(props.getProperty("isTpsDisplayEnabled", "false"));
-            tpsDisplayX = Integer.parseInt(props.getProperty("tpsDisplayX", "10"));
-            tpsDisplayY = Integer.parseInt(props.getProperty("tpsDisplayY", "400"));
-            tpsDisplayScale = Float.parseFloat(props.getProperty("tpsDisplayScale", "1.0"));
+            tpsDisplayX = pInt(props, "tpsDisplayX", "10");
+            tpsDisplayY = pInt(props, "tpsDisplayY", "400");
+            tpsDisplayScale = pFloat(props, "tpsDisplayScale", "1.0");
             isStopwatchEnabled = Boolean.parseBoolean(props.getProperty("isStopwatchEnabled", "false"));
             stopwatchRunning = Boolean.parseBoolean(props.getProperty("stopwatchRunning", "true"));
-            stopwatchKey = Integer.parseInt(props.getProperty("stopwatchKey", "0"));
-            stopwatchX = Integer.parseInt(props.getProperty("stopwatchX", "10"));
-            stopwatchY = Integer.parseInt(props.getProperty("stopwatchY", "50"));
-            stopwatchScale = Float.parseFloat(props.getProperty("stopwatchScale", "1.0"));
+            stopwatchKey = pInt(props, "stopwatchKey", "0");
+            stopwatchX = pInt(props, "stopwatchX", "10");
+            stopwatchY = pInt(props, "stopwatchY", "50");
+            stopwatchScale = pFloat(props, "stopwatchScale", "1.0");
             stopwatchBackground = Boolean.parseBoolean(props.getProperty("stopwatchBackground", "true"));
             isTextHudEnabled = Boolean.parseBoolean(props.getProperty("isTextHudEnabled", "false"));
             textHudString = props.getProperty("textHudString", "Custom Text");
             textHudTextColor = Integer.parseInt(props.getProperty("textHudTextColor", String.valueOf(16777215)));
-            textHudBgColor = Integer.parseInt(props.getProperty("textHudBgColor", "0"));
-            textHudBgAlpha = Integer.parseInt(props.getProperty("textHudBgAlpha", "128"));
-            textHudX = Integer.parseInt(props.getProperty("textHudX", "10"));
-            textHudY = Integer.parseInt(props.getProperty("textHudY", "10"));
-            textHudScale = Float.parseFloat(props.getProperty("textHudScale", "1.0"));
+            textHudBgColor = pInt(props, "textHudBgColor", "0");
+            textHudBgAlpha = pInt(props, "textHudBgAlpha", "128");
+            com.voidcyan.client.module.HudBox.load(props);
+            com.voidcyan.client.module.HudAlign.load(props);
+            textHudX = pInt(props, "textHudX", "10");
+            textHudY = pInt(props, "textHudY", "10");
+            textHudScale = pFloat(props, "textHudScale", "1.0");
             isWatermarkEnabled = Boolean.parseBoolean(props.getProperty("isWatermarkEnabled", "true"));
-            watermarkX = Integer.parseInt(props.getProperty("watermarkX", "10"));
-            watermarkY = Integer.parseInt(props.getProperty("watermarkY", "10"));
-            watermarkScale = Float.parseFloat(props.getProperty("watermarkScale", "1.0"));
+            watermarkX = pInt(props, "watermarkX", "10");
+            watermarkY = pInt(props, "watermarkY", "10");
+            watermarkScale = pFloat(props, "watermarkScale", "1.0");
             watermarkAnimatedColor = Boolean.parseBoolean(props.getProperty("watermarkAnimatedColor", "true"));
             watermarkUseThemeColor = Boolean.parseBoolean(props.getProperty("watermarkUseThemeColor", "true"));
-            watermarkCustomColor = Integer.parseInt(props.getProperty("watermarkCustomColor", "16777215"));
-            isMapTransformationEnabled = Boolean.parseBoolean(props.getProperty("isMapTransformationEnabled", "false"));
-            isMapHoverPreviewEnabled = Boolean.parseBoolean(props.getProperty("isMapHoverPreviewEnabled", "true"));
+            watermarkCustomColor = pInt(props, "watermarkCustomColor", "16777215");
+            watermarkCorner = pInt(props, "watermarkCorner", "1");
+            menuLogoCorner = pInt(props, "menuLogoCorner", "4");
             isKeybindsDisplayEnabled = Boolean.parseBoolean(props.getProperty("isKeybindsDisplayEnabled", "false"));
-            keybindsHudX = Integer.parseInt(props.getProperty("keybindsHudX", "10"));
-            keybindsHudY = Integer.parseInt(props.getProperty("keybindsHudY", "100"));
-            keybindsHudScale = Float.parseFloat(props.getProperty("keybindsHudScale", "1.0"));
+            keybindsHudX = pInt(props, "keybindsHudX", "10");
+            keybindsHudY = pInt(props, "keybindsHudY", "100");
+            keybindsHudScale = pFloat(props, "keybindsHudScale", "1.0");
             isFpsGraphEnabled = Boolean.parseBoolean(props.getProperty("isFpsGraphEnabled", "false"));
-            fpsGraphX = Integer.parseInt(props.getProperty("fpsGraphX", "320"));
-            fpsGraphY = Integer.parseInt(props.getProperty("fpsGraphY", "50"));
-            fpsGraphScale = Float.parseFloat(props.getProperty("fpsGraphScale", "1.0"));
+            fpsGraphX = pInt(props, "fpsGraphX", "320");
+            fpsGraphY = pInt(props, "fpsGraphY", "50");
+            fpsGraphScale = pFloat(props, "fpsGraphScale", "1.0");
             showFpsAvg = Boolean.parseBoolean(props.getProperty("showFpsAvg", "true"));
             showFpsMinMax = Boolean.parseBoolean(props.getProperty("showFpsMinMax", "true"));
             showFps1Percent = Boolean.parseBoolean(props.getProperty("showFps1Percent", "true"));
             showFps01Percent = Boolean.parseBoolean(props.getProperty("showFps01Percent", "true"));
             fpsGraphBackground = Boolean.parseBoolean(props.getProperty("fpsGraphBackground", "true"));
             isTotemTraceEnabled = Boolean.parseBoolean(props.getProperty("isTotemTraceEnabled", "false"));
-            totemTraceDuration = Integer.parseInt(props.getProperty("totemTraceDuration", "10"));
-            totemTraceColorRed = Integer.parseInt(props.getProperty("totemTraceColorRed", "0"));
-            totemTraceColorGreen = Integer.parseInt(props.getProperty("totemTraceColorGreen", "255"));
-            totemTraceColorBlue = Integer.parseInt(props.getProperty("totemTraceColorBlue", "0"));
-            totemTraceColorAlpha = Integer.parseInt(props.getProperty("totemTraceColorAlpha", "255"));
+            totemTraceDuration = pInt(props, "totemTraceDuration", "10");
+            totemTraceColorRed = pInt(props, "totemTraceColorRed", "0");
+            totemTraceColorGreen = pInt(props, "totemTraceColorGreen", "255");
+            totemTraceColorBlue = pInt(props, "totemTraceColorBlue", "0");
+            totemTraceColorAlpha = pInt(props, "totemTraceColorAlpha", "255");
             totemTraceShowColor = Boolean.parseBoolean(props.getProperty("totemTraceShowColor", "true"));
             totemTraceShowArmor = Boolean.parseBoolean(props.getProperty("totemTraceShowArmor", "true"));
             totemTraceDetectSelf = Boolean.parseBoolean(props.getProperty("totemTraceDetectSelf", "true"));
             totemTraceDetectOthers = Boolean.parseBoolean(props.getProperty("totemTraceDetectOthers", "true"));
-            totemPopHealthThreshold = Integer.parseInt(props.getProperty("totemPopHealthThreshold", "6"));
             isPlayerTrailEnabled = Boolean.parseBoolean(props.getProperty("isPlayerTrailEnabled", "false"));
             playerTrailShowSelf = Boolean.parseBoolean(props.getProperty("playerTrailShowSelf", "true"));
             playerTrailShowOthers = Boolean.parseBoolean(props.getProperty("playerTrailShowOthers", "true"));
-            playerTrailColor = Integer.parseInt(props.getProperty("playerTrailColor", "65280"));
-            playerTrailColorR = Integer.parseInt(props.getProperty("playerTrailColorR", "0"));
-            playerTrailColorG = Integer.parseInt(props.getProperty("playerTrailColorG", "255"));
-            playerTrailColorB = Integer.parseInt(props.getProperty("playerTrailColorB", "0"));
-            playerTrailDuration = Float.parseFloat(props.getProperty("playerTrailDuration", "5.0"));
-            playerTrailAnchor = Math.max(0, Math.min(2, Integer.parseInt(props.getProperty("playerTrailAnchor", "1"))));
+            playerTrailColor = pInt(props, "playerTrailColor", "65280");
+            playerTrailColorR = pInt(props, "playerTrailColorR", "0");
+            playerTrailColorG = pInt(props, "playerTrailColorG", "255");
+            playerTrailColorB = pInt(props, "playerTrailColorB", "0");
+            playerTrailDuration = pFloat(props, "playerTrailDuration", "5.0");
+            playerTrailAnchor = Math.max(0, Math.min(2, pInt(props, "playerTrailAnchor", "1")));
+            playerTrailStyle = Math.max(0, pInt(props, "playerTrailStyle", "0"));
+            playerTrailHideTeleports = Boolean.parseBoolean(props.getProperty("playerTrailHideTeleports", "true"));
+            playerTrailTeleportDistance = Math.max(2, Math.min(64, pInt(props, "playerTrailTeleportDistance", "5")));
+            playerTrailClearOnTeleport = Boolean.parseBoolean(props.getProperty("playerTrailClearOnTeleport", "false"));
             StopwatchManager.load(props);
             isTntTimerEnabled = Boolean.parseBoolean(props.getProperty("isTntTimerEnabled", "false"));
-            TntTimerRenderer.maxDistance = Integer.parseInt(props.getProperty("tntTimerMaxDistance", "64"));
+            TntTimerRenderer.maxDistance = pInt(props, "tntTimerMaxDistance", "64");
             isTimeChangerEnabled = Boolean.parseBoolean(props.getProperty("isTimeChangerEnabled", "false"));
-            customTime = Long.parseLong(props.getProperty("customTime", "6000"));
-            targetIndicatorSpinSpeed = Float.parseFloat(props.getProperty("targetIndicatorSpinSpeed", "1.0"));
-            targetIndicatorHitReachOnly = Boolean.parseBoolean(props.getProperty("targetIndicatorHitReachOnly", "false"));
-            attackIndicatorEnabled = Boolean.parseBoolean(props.getProperty("attackIndicatorEnabled", "false"));
-            attackIndicatorOnlyPlayers = Boolean.parseBoolean(props.getProperty("attackIndicatorOnlyPlayers", "true"));
-            attackIndicatorAllowNonLiving = Boolean.parseBoolean(props.getProperty("attackIndicatorAllowNonLiving", "false"));
-            antiBot = Boolean.parseBoolean(props.getProperty("antiBot", "true"));
-            attackIndicatorAlwaysActive = Boolean.parseBoolean(props.getProperty("attackIndicatorAlwaysActive", "true"));
-            attackIndicatorStyle = props.getProperty("attackIndicatorStyle", "LEGACY");
-            attackIndicatorLiveTime = Float.parseFloat(props.getProperty("attackIndicatorLiveTime", "3.0"));
+            customTime = pLong(props, "customTime", "6000");
             isAttackHudEnabled = Boolean.parseBoolean(props.getProperty("isAttackHudEnabled", "false"));
-            attackHudMode = Integer.parseInt(props.getProperty("attackHudMode", "0"));
-            attackHudSize = Integer.parseInt(props.getProperty("attackHudSize", "32"));
-            attackHudX = Integer.parseInt(props.getProperty("attackHudX", "10"));
-            attackHudY = Integer.parseInt(props.getProperty("attackHudY", "10"));
-            attackIndicatorLegacyTexture = props.getProperty("attackIndicatorLegacyTexture", "LEGACY");
-            attackIndicatorLegacyRollSpeed = Integer.parseInt(props.getProperty("attackIndicatorLegacyRollSpeed", "70"));
-            attackIndicatorLegacyScale = Integer.parseInt(props.getProperty("attackIndicatorLegacyScale", "60"));
-            attackIndicatorLegacyAlpha = Integer.parseInt(props.getProperty("attackIndicatorLegacyAlpha", "80"));
-            attackIndicatorSoulStyle = props.getProperty("attackIndicatorSoulStyle", "SMOKE");
-            attackIndicatorSoulTexture = props.getProperty("attackIndicatorSoulTexture", "ALT");
-            attackIndicatorSoulLength = Integer.parseInt(props.getProperty("attackIndicatorSoulLength", "5"));
-            attackIndicatorSoulFactor = Float.parseFloat(props.getProperty("attackIndicatorSoulFactor", "3.0"));
-            attackIndicatorSoulShaking = Float.parseFloat(props.getProperty("attackIndicatorSoulShaking", "3.0"));
-            attackIndicatorSoulAmplitude = Float.parseFloat(props.getProperty("attackIndicatorSoulAmplitude", "3.0"));
-            attackIndicatorSoulRadius = Float.parseFloat(props.getProperty("attackIndicatorSoulRadius", "100.0"));
-            attackIndicatorSoulStartSize = Float.parseFloat(props.getProperty("attackIndicatorSoulStartSize", "50.0"));
-            attackIndicatorSoulEndSize = Float.parseFloat(props.getProperty("attackIndicatorSoulEndSize", "20.0"));
-            attackIndicatorSoulScale = Float.parseFloat(props.getProperty("attackIndicatorSoulScale", "40.0"));
-            attackIndicatorSoulSubdivision = Integer.parseInt(props.getProperty("attackIndicatorSoulSubdivision", "3"));
-            attackIndicatorTopkaRadius = Float.parseFloat(props.getProperty("attackIndicatorTopkaRadius", "50.0"));
-            attackIndicatorTopkaSpeed = Float.parseFloat(props.getProperty("attackIndicatorTopkaSpeed", "30.0"));
-            DamageHeartsModule.showPlayers = Boolean.parseBoolean(props.getProperty("damageHeartsShowPlayers", "true"));
-            DamageHeartsModule.showHostile = Boolean.parseBoolean(props.getProperty("damageHeartsShowHostile", "true"));
-            DamageHeartsModule.showPassive = Boolean.parseBoolean(props.getProperty("damageHeartsShowPassive", "true"));
-            DamageHeartsModule.showAnimals = Boolean.parseBoolean(props.getProperty("damageHeartsShowAnimals", "true"));
-            DamageHeartsModule.showBosses = Boolean.parseBoolean(props.getProperty("damageHeartsShowBosses", "true"));
-            DamageHeartsModule.heartScale = Float.parseFloat(props.getProperty("damageHeartsHeartScale", "1.0"));
-            DamageHeartsModule.fadeTime = Float.parseFloat(props.getProperty("damageHeartsFadeTime", "2.0"));
-            DamageHeartsModule.lifetime = Float.parseFloat(props.getProperty("damageHeartsLifetime", "2.5"));
-            DamageHeartsModule.glowEnabled = Boolean.parseBoolean(props.getProperty("damageHeartsGlowEnabled", "true"));
-            DamageHeartsModule.critGlowEnabled = Boolean.parseBoolean(props.getProperty("damageHeartsCritGlowEnabled", "true"));
-            DamageHeartsModule.rainbowMode = Boolean.parseBoolean(props.getProperty("damageHeartsRainbowMode", "false"));
-            DamageHeartsModule.showNumeric = Boolean.parseBoolean(props.getProperty("damageHeartsShowNumeric", "false"));
-            DamageHeartsModule.distanceScaling = Boolean.parseBoolean(props.getProperty("damageHeartsDistanceScaling", "true"));
-            DamageHeartsModule.rotationSpeed = Float.parseFloat(props.getProperty("damageHeartsRotationSpeed", "2.0"));
-            DamageHeartsModule.movementSpeed = Float.parseFloat(props.getProperty("damageHeartsMovementSpeed", "0.02"));
-            DamageHeartsModule.renderDistance = Float.parseFloat(props.getProperty("damageHeartsRenderDistance", "64.0"));
-            DamageHeartsModule.combineDelayMs = Integer.parseInt(props.getProperty("damageHeartsCombineDelayMs", "150"));
-            DamageHeartsModule.goldenHeartsMode = Boolean.parseBoolean(props.getProperty("damageHeartsGoldenHeartsMode", "true"));
-            invHudX = Integer.parseInt(props.getProperty("invHudX", "10"));
-            invHudY = Integer.parseInt(props.getProperty("invHudY", "10"));
-            invHudScale = Float.parseFloat(props.getProperty("invHudScale", "1.0"));
-            fpsCounterX = Integer.parseInt(props.getProperty("fpsCounterX", "10"));
-            fpsCounterY = Integer.parseInt(props.getProperty("fpsCounterY", "35"));
-            fpsCounterScale = Float.parseFloat(props.getProperty("fpsCounterScale", "1.0"));
-            coordinatesX = Integer.parseInt(props.getProperty("coordinatesX", "10"));
-            coordinatesY = Integer.parseInt(props.getProperty("coordinatesY", "60"));
-            coordinatesScale = Float.parseFloat(props.getProperty("coordinatesScale", "1.0"));
-            cpsX = Integer.parseInt(props.getProperty("cpsX", "10"));
-            cpsY = Integer.parseInt(props.getProperty("cpsY", "110"));
-            cpsScale = Float.parseFloat(props.getProperty("cpsScale", "1.0"));
-            keystrokesX = Integer.parseInt(props.getProperty("keystrokesX", "10"));
-            keystrokesY = Integer.parseInt(props.getProperty("keystrokesY", "135"));
-            keystrokesScale = Float.parseFloat(props.getProperty("keystrokesScale", "1.0"));
-            keystrokesMode = Integer.parseInt(props.getProperty("keystrokesMode", "4"));
-            keystrokesShowMouse = Boolean.parseBoolean(props.getProperty("keystrokesShowMouse", "true"));
-            nickHiderTargetName = props.getProperty("nickHiderTargetName", "");
-            nickHiderReplacementName = props.getProperty("nickHiderReplacementName", "Hidden");
-            nickHiderUseCustomColor = Boolean.parseBoolean(props.getProperty("nickHiderUseCustomColor", "false"));
+            attackHudMode = pInt(props, "attackHudMode", "0");
+            attackHudSize = pInt(props, "attackHudSize", "32");
+            attackHudX = pInt(props, "attackHudX", "10");
+            attackHudY = pInt(props, "attackHudY", "10");
 
             try {
-               nickHiderColor = Integer.parseInt(props.getProperty("nickHiderColor", "16733695"));
             } catch (Exception var8) {
             }
 
-            invHudBorderThickness = Integer.parseInt(props.getProperty("invHudBorderThickness", "2"));
-            invHudBorderColor = Integer.parseInt(props.getProperty("invHudBorderColor", "16711935"));
-            invHudShowHotbar = Boolean.parseBoolean(props.getProperty("invHudShowHotbar", "false"));
-            invHudShowBorders = Boolean.parseBoolean(props.getProperty("invHudShowBorders", "false"));
-            invHudGlow = Boolean.parseBoolean(props.getProperty("invHudGlow", "false"));
-            invHudShowItemCount = Boolean.parseBoolean(props.getProperty("invHudShowItemCount", "true"));
-            compassX = Integer.parseInt(props.getProperty("compassX", "10"));
-            compassY = Integer.parseInt(props.getProperty("compassY", "165"));
-            compassScale = Float.parseFloat(props.getProperty("compassScale", "1.0"));
-            armorStatusX = Integer.parseInt(props.getProperty("armorStatusX", "10"));
-            armorStatusY = Integer.parseInt(props.getProperty("armorStatusY", "195"));
-            armorStatusScale = Float.parseFloat(props.getProperty("armorStatusScale", "1.0"));
-            isTargetHudEnabled = Boolean.parseBoolean(props.getProperty("isTargetHudEnabled", "false"));
-            targetHudX = Integer.parseInt(props.getProperty("targetHudX", "150"));
-            targetHudY = Integer.parseInt(props.getProperty("targetHudY", "150"));
-            targetHudScale = Float.parseFloat(props.getProperty("targetHudScale", "1.0"));
-            targetHudMmoArmorDisplay = Boolean.parseBoolean(props.getProperty("targetHudMmoArmorDisplay", "false"));
-            targetHudMmoArmorX = Integer.parseInt(props.getProperty("targetHudMmoArmorX", "150"));
-            targetHudMmoArmorY = Integer.parseInt(props.getProperty("targetHudMmoArmorY", "215"));
-            targetHudMmoArmorScale = Float.parseFloat(props.getProperty("targetHudMmoArmorScale", "1.0"));
-            isStatsHudEnabled = Boolean.parseBoolean(props.getProperty("isStatsHudEnabled", "false"));
-            statsHudX = Integer.parseInt(props.getProperty("statsHudX", "10"));
-            statsHudY = Integer.parseInt(props.getProperty("statsHudY", "100"));
-            statsHudScale = Float.parseFloat(props.getProperty("statsHudScale", "1.0"));
-            allTimeKills = Integer.parseInt(props.getProperty("allTimeKills", "0"));
-            allTimeDeaths = Integer.parseInt(props.getProperty("allTimeDeaths", "0"));
-            allTimeCrystalDeaths = Integer.parseInt(props.getProperty("allTimeCrystalDeaths", "0"));
-            allTimePops = Integer.parseInt(props.getProperty("allTimePops", "0"));
-            allTimeCrystalKills = Integer.parseInt(props.getProperty("allTimeCrystalKills", "0"));
-            allTimeAnchorKills = Integer.parseInt(props.getProperty("allTimeAnchorKills", "0"));
-            allTimeClicks = Integer.parseInt(props.getProperty("allTimeClicks", "0"));
-            allTimeHits = Integer.parseInt(props.getProperty("allTimeHits", "0"));
-            allTimeDamage = Double.parseDouble(props.getProperty("allTimeDamage", "0.0"));
-            allTimeBlocksBroken = Integer.parseInt(props.getProperty("allTimeBlocksBroken", "0"));
-            allTimeBlocksPlaced = Integer.parseInt(props.getProperty("allTimeBlocksPlaced", "0"));
-            allTimeCrystalsPlaced = Integer.parseInt(props.getProperty("allTimeCrystalsPlaced", "0"));
-            allTimeCrystalsBroken = Integer.parseInt(props.getProperty("allTimeCrystalsBroken", "0"));
-            allTimeAnchorsPlaced = Integer.parseInt(props.getProperty("allTimeAnchorsPlaced", "0"));
-            allTimeAnchorsBlown = Integer.parseInt(props.getProperty("allTimeAnchorsBlown", "0"));
-            allTimeAnchorsCharged = Integer.parseInt(props.getProperty("allTimeAnchorsCharged", "0"));
-            allTimePlayTimeTicks = Long.parseLong(props.getProperty("allTimePlayTimeTicks", "0"));
-            sessionBlocksBroken = Integer.parseInt(props.getProperty("sessionBlocksBroken", "0"));
-            sessionBlocksPlaced = Integer.parseInt(props.getProperty("sessionBlocksPlaced", "0"));
-            sessionCrystalsPlaced = Integer.parseInt(props.getProperty("sessionCrystalsPlaced", "0"));
-            sessionCrystalsBroken = Integer.parseInt(props.getProperty("sessionCrystalsBroken", "0"));
-            sessionAnchorsPlaced = Integer.parseInt(props.getProperty("sessionAnchorsPlaced", "0"));
-            sessionAnchorsBlown = Integer.parseInt(props.getProperty("sessionAnchorsBlown", "0"));
-            sessionAnchorsCharged = Integer.parseInt(props.getProperty("sessionAnchorsCharged", "0"));
+            allTimeKills = pInt(props, "allTimeKills", "0");
+            allTimeDeaths = pInt(props, "allTimeDeaths", "0");
+            allTimeCrystalDeaths = pInt(props, "allTimeCrystalDeaths", "0");
+            allTimePops = pInt(props, "allTimePops", "0");
+            allTimeCrystalKills = pInt(props, "allTimeCrystalKills", "0");
+            allTimeAnchorKills = pInt(props, "allTimeAnchorKills", "0");
+            allTimeClicks = pInt(props, "allTimeClicks", "0");
+            allTimeHits = pInt(props, "allTimeHits", "0");
+            allTimeDamage = pDouble(props, "allTimeDamage", "0.0");
+            allTimeBlocksBroken = pInt(props, "allTimeBlocksBroken", "0");
+            allTimeBlocksPlaced = pInt(props, "allTimeBlocksPlaced", "0");
+            allTimeCrystalsPlaced = pInt(props, "allTimeCrystalsPlaced", "0");
+            allTimeCrystalsBroken = pInt(props, "allTimeCrystalsBroken", "0");
+            allTimeAnchorsPlaced = pInt(props, "allTimeAnchorsPlaced", "0");
+            allTimeAnchorsBlown = pInt(props, "allTimeAnchorsBlown", "0");
+            allTimeAnchorsCharged = pInt(props, "allTimeAnchorsCharged", "0");
+            allTimePlayTimeTicks = pLong(props, "allTimePlayTimeTicks", "0");
+            if (!com.voidcyan.client.util.StatsSeal.ok(sealedStatsText(props), props.getProperty("statsSeal"))) {
+               // Edited by hand outside the game: start the all-time stats over
+               System.err.println("[VoidCyan] All-time stats were edited in the config; they were reset.");
+               allTimeKills = 0;
+               allTimeDeaths = 0;
+               allTimeCrystalDeaths = 0;
+               allTimePops = 0;
+               allTimeCrystalKills = 0;
+               allTimeAnchorKills = 0;
+               allTimeClicks = 0;
+               allTimeHits = 0;
+               allTimeDamage = 0.0;
+               allTimeBlocksBroken = 0;
+               allTimeBlocksPlaced = 0;
+               allTimeCrystalsPlaced = 0;
+               allTimeCrystalsBroken = 0;
+               allTimeAnchorsPlaced = 0;
+               allTimeAnchorsBlown = 0;
+               allTimeAnchorsCharged = 0;
+               allTimePlayTimeTicks = 0L;
+               showNotification("Stats were edited in the config, so they were reset");
+            }
+            sessionBlocksBroken = pInt(props, "sessionBlocksBroken", "0");
+            sessionBlocksPlaced = pInt(props, "sessionBlocksPlaced", "0");
+            sessionCrystalsPlaced = pInt(props, "sessionCrystalsPlaced", "0");
+            sessionCrystalsBroken = pInt(props, "sessionCrystalsBroken", "0");
+            sessionAnchorsPlaced = pInt(props, "sessionAnchorsPlaced", "0");
+            sessionAnchorsBlown = pInt(props, "sessionAnchorsBlown", "0");
+            sessionAnchorsCharged = pInt(props, "sessionAnchorsCharged", "0");
             disableHotbarLooping = Boolean.parseBoolean(props.getProperty("disableHotbarLooping", "false"));
             isCustomHitboxEnabled = Boolean.parseBoolean(props.getProperty("isCustomHitboxEnabled", "false"));
             isCustomHitboxDynamic = Boolean.parseBoolean(props.getProperty("isCustomHitboxDynamic", "false"));
-            hitboxRed = Integer.parseInt(props.getProperty("hitboxRed", "255"));
-            hitboxGreen = Integer.parseInt(props.getProperty("hitboxGreen", "0"));
-            hitboxBlue = Integer.parseInt(props.getProperty("hitboxBlue", "0"));
-            hitboxThickness = Float.parseFloat(props.getProperty("hitboxThickness", "2.0"));
+            hitboxRed = pInt(props, "hitboxRed", "255");
+            hitboxGreen = pInt(props, "hitboxGreen", "0");
+            hitboxBlue = pInt(props, "hitboxBlue", "0");
+            hitboxThickness = pFloat(props, "hitboxThickness", "2.0");
             hitboxShowCrystal = Boolean.parseBoolean(props.getProperty("hitboxShowCrystal", "true"));
-            crystalHitboxRed = Integer.parseInt(props.getProperty("crystalHitboxRed", "0"));
-            crystalHitboxGreen = Integer.parseInt(props.getProperty("crystalHitboxGreen", "200"));
-            crystalHitboxBlue = Integer.parseInt(props.getProperty("crystalHitboxBlue", "255"));
+            crystalHitboxRed = pInt(props, "crystalHitboxRed", "0");
+            crystalHitboxGreen = pInt(props, "crystalHitboxGreen", "200");
+            crystalHitboxBlue = pInt(props, "crystalHitboxBlue", "255");
             isDamageHeartsEnabled = Boolean.parseBoolean(props.getProperty("isDamageHeartsEnabled", "false"));
             isHealthIndicatorsEnabled = Boolean.parseBoolean(props.getProperty("isHealthIndicatorsEnabled", "false"));
-            healthIndicatorsMode = Integer.parseInt(props.getProperty("healthIndicatorsMode", "0"));
-            healthIndicatorsType = Integer.parseInt(props.getProperty("healthIndicatorsType", "0"));
+            healthIndicatorsMode = pInt(props, "healthIndicatorsMode", "0");
+            healthIndicatorsType = pInt(props, "healthIndicatorsType", "0");
             healthIndicatorsFuseAbsorption = Boolean.parseBoolean(props.getProperty("healthIndicatorsFuseAbsorption", "true"));
-            healthIndicatorsRange = Integer.parseInt(props.getProperty("healthIndicatorsRange", "20"));
-            targetIndicatorMaxReach = Float.parseFloat(props.getProperty("targetIndicatorMaxReach", "64.0"));
+            healthIndicatorsRange = pInt(props, "healthIndicatorsRange", "20");
+            targetIndicatorMaxReach = pFloat(props, "targetIndicatorMaxReach", "64.0");
             targetIndicatorSpinning = Boolean.parseBoolean(props.getProperty("targetIndicatorSpinning", "true"));
-            targetIndicatorSpinSpeed = Float.parseFloat(props.getProperty("targetIndicatorSpinSpeed", "1.0"));
+            targetIndicatorSpinSpeed = pFloat(props, "targetIndicatorSpinSpeed", "1.0");
             targetIndicatorHitReachOnly = Boolean.parseBoolean(props.getProperty("targetIndicatorHitReachOnly", "false"));
             attackIndicatorEnabled = Boolean.parseBoolean(props.getProperty("attackIndicatorEnabled", "false"));
             attackIndicatorOnlyPlayers = Boolean.parseBoolean(props.getProperty("attackIndicatorOnlyPlayers", "true"));
             attackIndicatorAllowNonLiving = Boolean.parseBoolean(props.getProperty("attackIndicatorAllowNonLiving", "false"));
             antiBot = Boolean.parseBoolean(props.getProperty("antiBot", "true"));
             attackIndicatorAlwaysActive = Boolean.parseBoolean(props.getProperty("attackIndicatorAlwaysActive", "true"));
+            attackIndicatorGlow = Boolean.parseBoolean(props.getProperty("attackIndicatorGlow", "true"));
+            attackIndicatorHitFlash = Boolean.parseBoolean(props.getProperty("attackIndicatorHitFlash", "true"));
+            attackIndicatorSmooth = Boolean.parseBoolean(props.getProperty("attackIndicatorSmooth", "true"));
             attackIndicatorStyle = props.getProperty("attackIndicatorStyle", "LEGACY");
-            attackIndicatorLiveTime = Float.parseFloat(props.getProperty("attackIndicatorLiveTime", "3.0"));
+            if ("AURA".equalsIgnoreCase(attackIndicatorStyle)) attackIndicatorStyle = "CLASSIC";
+            attackIndicatorLiveTime = pFloat(props, "attackIndicatorLiveTime", "3.0");
             attackIndicatorLegacyTexture = props.getProperty("attackIndicatorLegacyTexture", "LEGACY");
-            attackIndicatorLegacyRollSpeed = Integer.parseInt(props.getProperty("attackIndicatorLegacyRollSpeed", "70"));
-            attackIndicatorLegacyScale = Integer.parseInt(props.getProperty("attackIndicatorLegacyScale", "60"));
-            attackIndicatorLegacyAlpha = Integer.parseInt(props.getProperty("attackIndicatorLegacyAlpha", "80"));
-            attackIndicatorSoulStyle = props.getProperty("attackIndicatorSoulStyle", "SMOKE");
-            attackIndicatorSoulTexture = props.getProperty("attackIndicatorSoulTexture", "ALT");
-            attackIndicatorSoulLength = Integer.parseInt(props.getProperty("attackIndicatorSoulLength", "5"));
-            attackIndicatorSoulFactor = Float.parseFloat(props.getProperty("attackIndicatorSoulFactor", "3.0"));
-            attackIndicatorSoulShaking = Float.parseFloat(props.getProperty("attackIndicatorSoulShaking", "3.0"));
-            attackIndicatorSoulAmplitude = Float.parseFloat(props.getProperty("attackIndicatorSoulAmplitude", "3.0"));
-            attackIndicatorSoulRadius = Float.parseFloat(props.getProperty("attackIndicatorSoulRadius", "100.0"));
-            attackIndicatorSoulStartSize = Float.parseFloat(props.getProperty("attackIndicatorSoulStartSize", "50.0"));
-            attackIndicatorSoulEndSize = Float.parseFloat(props.getProperty("attackIndicatorSoulEndSize", "20.0"));
-            attackIndicatorSoulScale = Float.parseFloat(props.getProperty("attackIndicatorSoulScale", "40.0"));
-            attackIndicatorSoulSubdivision = Integer.parseInt(props.getProperty("attackIndicatorSoulSubdivision", "3"));
-            attackIndicatorTopkaRadius = Float.parseFloat(props.getProperty("attackIndicatorTopkaRadius", "50.0"));
-            attackIndicatorTopkaSpeed = Float.parseFloat(props.getProperty("attackIndicatorTopkaSpeed", "30.0"));
+            attackIndicatorLegacyRollSpeed = pInt(props, "attackIndicatorLegacyRollSpeed", "70");
+            attackIndicatorLegacyScale = pInt(props, "attackIndicatorLegacyScale", "60");
+            attackIndicatorTopkaRadius = pFloat(props, "attackIndicatorTopkaRadius", "50.0");
+            attackIndicatorTopkaSpeed = pFloat(props, "attackIndicatorTopkaSpeed", "30.0");
+            targetIndicatorLineThickness = pFloat(props, "targetIndicatorLineThickness", "2.0");
+            targetIndicatorLineLength = pFloat(props, "targetIndicatorLineLength", "1.0");
+            targetIndicatorOpacity = pFloat(props, "targetIndicatorOpacity", "0.8");
+            targetIndicatorColorMode = props.getProperty("targetIndicatorColorMode", "RAINBOW");
+            targetIndicatorColor1 = pInt(props, "targetIndicatorColor1", String.valueOf(0xFF00F5FF));
+            targetIndicatorColor2 = pInt(props, "targetIndicatorColor2", String.valueOf(0xFF9B51E0));
+            targetIndicatorOrbType = props.getProperty("targetIndicatorOrbType", "ORBS");
+            amethystFloatCount = Math.max(1, Math.min(20, pInt(props, "amethystFloatCount", "5")));
+            amethystFloating = Boolean.parseBoolean(props.getProperty("amethystFloating", "true"));
+            orbCount = Math.max(1, Math.min(20, pInt(props, "orbCount", "3")));
+            orbFloating = Boolean.parseBoolean(props.getProperty("orbFloating", "true"));
+            targetIndicatorPosition = props.getProperty("targetIndicatorPosition", "MIDDLE");
             DamageHeartsModule.showPlayers = Boolean.parseBoolean(props.getProperty("damageHeartsShowPlayers", "true"));
             DamageHeartsModule.showHostile = Boolean.parseBoolean(props.getProperty("damageHeartsShowHostile", "true"));
             DamageHeartsModule.showPassive = Boolean.parseBoolean(props.getProperty("damageHeartsShowPassive", "true"));
             DamageHeartsModule.showAnimals = Boolean.parseBoolean(props.getProperty("damageHeartsShowAnimals", "true"));
             DamageHeartsModule.showBosses = Boolean.parseBoolean(props.getProperty("damageHeartsShowBosses", "true"));
-            DamageHeartsModule.heartScale = Float.parseFloat(props.getProperty("damageHeartsHeartScale", "1.0"));
-            DamageHeartsModule.fadeTime = Float.parseFloat(props.getProperty("damageHeartsFadeTime", "2.0"));
-            DamageHeartsModule.lifetime = Float.parseFloat(props.getProperty("damageHeartsLifetime", "2.5"));
-            DamageHeartsModule.glowEnabled = Boolean.parseBoolean(props.getProperty("damageHeartsGlowEnabled", "true"));
-            DamageHeartsModule.critGlowEnabled = Boolean.parseBoolean(props.getProperty("damageHeartsCritGlowEnabled", "true"));
+            DamageHeartsModule.heartScale = pFloat(props, "damageHeartsHeartScale", "1.0");
+            DamageHeartsModule.fadeTime = pFloat(props, "damageHeartsFadeTime", "2.0");
+            DamageHeartsModule.lifetime = pFloat(props, "damageHeartsLifetime", "2.5");
             DamageHeartsModule.rainbowMode = Boolean.parseBoolean(props.getProperty("damageHeartsRainbowMode", "false"));
             DamageHeartsModule.showNumeric = Boolean.parseBoolean(props.getProperty("damageHeartsShowNumeric", "false"));
-            DamageHeartsModule.distanceScaling = Boolean.parseBoolean(props.getProperty("damageHeartsDistanceScaling", "true"));
-            DamageHeartsModule.rotationSpeed = Float.parseFloat(props.getProperty("damageHeartsRotationSpeed", "2.0"));
-            DamageHeartsModule.movementSpeed = Float.parseFloat(props.getProperty("damageHeartsMovementSpeed", "0.02"));
-            DamageHeartsModule.renderDistance = Float.parseFloat(props.getProperty("damageHeartsRenderDistance", "64.0"));
-            DamageHeartsModule.combineDelayMs = Integer.parseInt(props.getProperty("damageHeartsCombineDelayMs", "150"));
+            DamageHeartsModule.rotationSpeed = pFloat(props, "damageHeartsRotationSpeed", "2.0");
+            DamageHeartsModule.renderDistance = pFloat(props, "damageHeartsRenderDistance", "64.0");
+            DamageHeartsModule.combineDelayMs = pInt(props, "damageHeartsCombineDelayMs", "150");
             DamageHeartsModule.goldenHeartsMode = Boolean.parseBoolean(props.getProperty("damageHeartsGoldenHeartsMode", "true"));
-            invHudX = Integer.parseInt(props.getProperty("invHudX", "10"));
-            invHudY = Integer.parseInt(props.getProperty("invHudY", "10"));
-            invHudScale = Float.parseFloat(props.getProperty("invHudScale", "1.0"));
-            fpsCounterX = Integer.parseInt(props.getProperty("fpsCounterX", "10"));
-            fpsCounterY = Integer.parseInt(props.getProperty("fpsCounterY", "35"));
-            fpsCounterScale = Float.parseFloat(props.getProperty("fpsCounterScale", "1.0"));
-            coordinatesX = Integer.parseInt(props.getProperty("coordinatesX", "10"));
-            coordinatesY = Integer.parseInt(props.getProperty("coordinatesY", "60"));
-            coordinatesScale = Float.parseFloat(props.getProperty("coordinatesScale", "1.0"));
-            cpsX = Integer.parseInt(props.getProperty("cpsX", "10"));
-            cpsY = Integer.parseInt(props.getProperty("cpsY", "110"));
-            cpsScale = Float.parseFloat(props.getProperty("cpsScale", "1.0"));
-            keystrokesX = Integer.parseInt(props.getProperty("keystrokesX", "10"));
-            keystrokesY = Integer.parseInt(props.getProperty("keystrokesY", "135"));
-            keystrokesScale = Float.parseFloat(props.getProperty("keystrokesScale", "1.0"));
-            keystrokesMode = Integer.parseInt(props.getProperty("keystrokesMode", "4"));
+            DamageHeartsModule.showHearts = Boolean.parseBoolean(props.getProperty("damageHeartsShowHearts", "true"));
+            DamageHeartsModule.numberStyle = Math.max(0, Math.min(com.voidcyan.client.module.damagehearts.HitNumberRenderer.STYLES.length - 1, pInt(props, "damageHeartsNumberStyle", "0")));
+            DamageHeartsModule.numberScale = Math.max(0.5F, Math.min(2.5F, pFloat(props, "damageHeartsNumberScale", "1.0")));
+            invHudX = pInt(props, "invHudX", "10");
+            invHudY = pInt(props, "invHudY", "10");
+            invHudScale = pFloat(props, "invHudScale", "1.0");
+            fpsCounterX = pInt(props, "fpsCounterX", "10");
+            fpsCounterY = pInt(props, "fpsCounterY", "35");
+            fpsCounterScale = pFloat(props, "fpsCounterScale", "1.0");
+            coordinatesX = pInt(props, "coordinatesX", "10");
+            coordinatesY = pInt(props, "coordinatesY", "60");
+            coordinatesScale = pFloat(props, "coordinatesScale", "1.0");
+            cpsX = pInt(props, "cpsX", "10");
+            cpsY = pInt(props, "cpsY", "110");
+            cpsScale = pFloat(props, "cpsScale", "1.0");
+            keystrokesX = pInt(props, "keystrokesX", "10");
+            keystrokesY = pInt(props, "keystrokesY", "135");
+            keystrokesScale = pFloat(props, "keystrokesScale", "1.0");
+            keystrokesMode = pInt(props, "keystrokesMode", "4");
             keystrokesShowMouse = Boolean.parseBoolean(props.getProperty("keystrokesShowMouse", "true"));
             nickHiderTargetName = props.getProperty("nickHiderTargetName", "");
             nickHiderReplacementName = props.getProperty("nickHiderReplacementName", "Hidden");
             nickHiderUseCustomColor = Boolean.parseBoolean(props.getProperty("nickHiderUseCustomColor", "false"));
 
             try {
-               nickHiderColor = Integer.parseInt(props.getProperty("nickHiderColor", "16733695"));
+               nickHiderColor = pInt(props, "nickHiderColor", "16733695");
             } catch (Exception var7) {
             }
 
-            invHudBorderThickness = Integer.parseInt(props.getProperty("invHudBorderThickness", "2"));
-            invHudBorderColor = Integer.parseInt(props.getProperty("invHudBorderColor", "16711935"));
+            invHudBorderThickness = pInt(props, "invHudBorderThickness", "2");
             invHudShowHotbar = Boolean.parseBoolean(props.getProperty("invHudShowHotbar", "false"));
             invHudShowBorders = Boolean.parseBoolean(props.getProperty("invHudShowBorders", "false"));
             invHudGlow = Boolean.parseBoolean(props.getProperty("invHudGlow", "false"));
             invHudTransparent = Boolean.parseBoolean(props.getProperty("invHudTransparent", "false"));
             invHudShowItemCount = Boolean.parseBoolean(props.getProperty("invHudShowItemCount", "true"));
-            compassX = Integer.parseInt(props.getProperty("compassX", "10"));
-            compassY = Integer.parseInt(props.getProperty("compassY", "165"));
-            compassScale = Float.parseFloat(props.getProperty("compassScale", "1.0"));
-            armorStatusX = Integer.parseInt(props.getProperty("armorStatusX", "10"));
-            armorStatusY = Integer.parseInt(props.getProperty("armorStatusY", "195"));
-            armorStatusScale = Float.parseFloat(props.getProperty("armorStatusScale", "1.0"));
+            compassX = pInt(props, "compassX", "10");
+            compassY = pInt(props, "compassY", "165");
+            compassScale = pFloat(props, "compassScale", "1.0");
+            armorStatusX = pInt(props, "armorStatusX", "10");
+            armorStatusY = pInt(props, "armorStatusY", "195");
+            armorStatusScale = pFloat(props, "armorStatusScale", "1.0");
             isTargetHudEnabled = Boolean.parseBoolean(props.getProperty("isTargetHudEnabled", "false"));
-            targetHudX = Integer.parseInt(props.getProperty("targetHudX", "150"));
-            targetHudY = Integer.parseInt(props.getProperty("targetHudY", "150"));
-            targetHudScale = Float.parseFloat(props.getProperty("targetHudScale", "1.0"));
+            targetHudX = pInt(props, "targetHudX", "150");
+            targetHudY = pInt(props, "targetHudY", "150");
+            targetHudScale = pFloat(props, "targetHudScale", "1.0");
             targetHudMmoArmorDisplay = Boolean.parseBoolean(props.getProperty("targetHudMmoArmorDisplay", "false"));
-            targetHudMmoArmorX = Integer.parseInt(props.getProperty("targetHudMmoArmorX", "150"));
-            targetHudMmoArmorY = Integer.parseInt(props.getProperty("targetHudMmoArmorY", "215"));
-            targetHudMmoArmorScale = Float.parseFloat(props.getProperty("targetHudMmoArmorScale", "1.0"));
+            targetHudMmoArmorX = pInt(props, "targetHudMmoArmorX", "150");
+            targetHudMmoArmorY = pInt(props, "targetHudMmoArmorY", "215");
+            targetHudMmoArmorScale = pFloat(props, "targetHudMmoArmorScale", "1.0");
             isStatsHudEnabled = Boolean.parseBoolean(props.getProperty("isStatsHudEnabled", "false"));
-            statsHudX = Integer.parseInt(props.getProperty("statsHudX", "10"));
-            statsHudY = Integer.parseInt(props.getProperty("statsHudY", "100"));
-            statsHudScale = Float.parseFloat(props.getProperty("statsHudScale", "1.0"));
+            statsHudX = pInt(props, "statsHudX", "10");
+            statsHudY = pInt(props, "statsHudY", "100");
+            statsHudScale = pFloat(props, "statsHudScale", "1.0");
             statsHudShowKills = Boolean.parseBoolean(props.getProperty("statsHudShowKills", "true"));
             statsHudShowDeaths = Boolean.parseBoolean(props.getProperty("statsHudShowDeaths", "true"));
             statsHudShowKD = Boolean.parseBoolean(props.getProperty("statsHudShowKD", "false"));
@@ -2145,7 +2596,7 @@ public class VoidCyanClient implements ClientModInitializer {
             statsHudShowCrystalDeaths = Boolean.parseBoolean(props.getProperty("statsHudShowCrystalDeaths", "false"));
             statsHudShowAnchors = Boolean.parseBoolean(props.getProperty("statsHudShowAnchors", "true"));
             statsHudShowTime = Boolean.parseBoolean(props.getProperty("statsHudShowTime", "true"));
-            statsHudStatMode = Integer.parseInt(props.getProperty("statsHudStatMode", "0"));
+            statsHudStatMode = pInt(props, "statsHudStatMode", "0");
             statsHudShowInMultiplayer = Boolean.parseBoolean(props.getProperty("statsHudShowInMultiplayer", "true"));
             if (targetHudScale > 5.0F) {
                targetHudScale = 1.0F;
@@ -2163,123 +2614,195 @@ public class VoidCyanClient implements ClientModInitializer {
             targetHudShowEnemyWindChargesUsed = Boolean.parseBoolean(props.getProperty("targetHudShowEnemyWindChargesUsed", "false"));
             targetHudShowEnemyHealthPots = Boolean.parseBoolean(props.getProperty("targetHudShowEnemyHealthPots", "false"));
             targetHudStickyEnabled = Boolean.parseBoolean(props.getProperty("targetHudStickyEnabled", "true"));
-            targetHudStickyDuration = Integer.parseInt(props.getProperty("targetHudStickyDuration", "3"));
+            targetHudStickyDuration = pInt(props, "targetHudStickyDuration", "3");
             targetHudAboveHead = Boolean.parseBoolean(props.getProperty("targetHudAboveHead", "false"));
-            targetHudAboveHeadScale = Float.parseFloat(props.getProperty("targetHudAboveHeadScale", "1.0"));
-            enemyCrucialsHudX = Integer.parseInt(props.getProperty("enemyCrucialsHudX", "320"));
-            enemyCrucialsHudY = Integer.parseInt(props.getProperty("enemyCrucialsHudY", "150"));
-            enemyCrucialsHudScale = Float.parseFloat(props.getProperty("enemyCrucialsHudScale", "1.0"));
-            armorStatusDisplayMode = Integer.parseInt(props.getProperty("armorStatusDisplayMode", "0"));
+            targetHudAboveHeadScale = pFloat(props, "targetHudAboveHeadScale", "1.0");
+            enemyCrucialsHudX = pInt(props, "enemyCrucialsHudX", "320");
+            enemyCrucialsHudY = pInt(props, "enemyCrucialsHudY", "150");
+            enemyCrucialsHudScale = pFloat(props, "enemyCrucialsHudScale", "1.0");
+            armorStatusDisplayMode = pInt(props, "armorStatusDisplayMode", "0");
             armorStatusShowDurabilityBar = Boolean.parseBoolean(props.getProperty("armorStatusShowDurabilityBar", "true"));
-            armorStatusDurabilityBarColor = Integer.parseInt(props.getProperty("armorStatusDurabilityBarColor", "65280"));
+            armorStatusDurabilityBarColor = pInt(props, "armorStatusDurabilityBarColor", "65280");
             armorStatusShowEmptySlots = Boolean.parseBoolean(props.getProperty("armorStatusShowEmptySlots", "false"));
-            armorStatusOrientation = Integer.parseInt(props.getProperty("armorStatusOrientation", "0"));
+            armorStatusVanillaSlots = Boolean.parseBoolean(props.getProperty("armorStatusVanillaSlots", "true"));
+            armorStatusOrientation = pInt(props, "armorStatusOrientation", "0");
             isPotionStatusEnabled = Boolean.parseBoolean(props.getProperty("isPotionStatusEnabled", "false"));
-            potionStatusX = Integer.parseInt(props.getProperty("potionStatusX", "10"));
-            potionStatusY = Integer.parseInt(props.getProperty("potionStatusY", "225"));
-            potionStatusScale = Float.parseFloat(props.getProperty("potionStatusScale", "1.0"));
-            potionStatusOrientation = Integer.parseInt(props.getProperty("potionStatusOrientation", "0"));
+            potionStatusX = pInt(props, "potionStatusX", "10");
+            potionStatusY = pInt(props, "potionStatusY", "225");
+            potionStatusScale = pFloat(props, "potionStatusScale", "1.0");
+            potionStatusOrientation = pInt(props, "potionStatusOrientation", "0");
             potionStatusShowDuration = Boolean.parseBoolean(props.getProperty("potionStatusShowDuration", "true"));
             potionStatusShowAmplifier = Boolean.parseBoolean(props.getProperty("potionStatusShowAmplifier", "true"));
-            potionStatusStyle = Integer.parseInt(props.getProperty("potionStatusStyle", "0"));
-            armorStatusWarningThreshold = Integer.parseInt(props.getProperty("armorStatusWarningThreshold", "20"));
+            potionStatusStyle = pInt(props, "potionStatusStyle", "0");
+            armorStatusWarningThreshold = pInt(props, "armorStatusWarningThreshold", "20");
             armorStatusWarningSound = Boolean.parseBoolean(props.getProperty("armorStatusWarningSound", "true"));
-            armorStatusWarningSoundType = Integer.parseInt(props.getProperty("armorStatusWarningSoundType", "0"));
             armorStatusTransparentBg = Boolean.parseBoolean(props.getProperty("armorStatusTransparentBg", "false"));
+            // Its own Transparent Background setting is now the one in Background & Border
+            if (armorStatusTransparentBg) {
+               com.voidcyan.client.module.HudBox.style("Armor Status").transparent = true;
+               armorStatusTransparentBg = false;
+            }
             armorStatusGlow = Boolean.parseBoolean(props.getProperty("armorStatusGlow", "false"));
             armorStatusWarningSoundFile = props.getProperty("armorStatusWarningSoundFile", "Default Beep");
             lowHealthAlarmSoundFile = props.getProperty("lowHealthAlarmSoundFile", "Default Beep");
             isKeyboardSoundsEnabled = Boolean.parseBoolean(props.getProperty("isKeyboardSoundsEnabled", "false"));
-            isChatPersistEnabled = Boolean.parseBoolean(props.getProperty("isChatPersistEnabled", "false"));
             playerModelOthers = Boolean.parseBoolean(props.getProperty("playerModelOthers", "true"));
             playerModelHideArmor = Boolean.parseBoolean(props.getProperty("playerModelHideArmor", "false"));
             playerModelHideHeld = Boolean.parseBoolean(props.getProperty("playerModelHideHeld", "true"));
             isScoreboardEnabled = Boolean.parseBoolean(props.getProperty("isScoreboardEnabled", "false"));
-            scoreboardOffsetX = Integer.parseInt(props.getProperty("scoreboardOffsetX", "0"));
-            scoreboardOffsetY = Integer.parseInt(props.getProperty("scoreboardOffsetY", "0"));
-            scoreboardColor = Integer.parseInt(props.getProperty("scoreboardColor", "-1"));
+            scoreboardOffsetX = pInt(props, "scoreboardOffsetX", "0");
+            scoreboardOffsetY = pInt(props, "scoreboardOffsetY", "0");
+            scoreboardColor = pInt(props, "scoreboardColor", "-1");
+            scoreboardScale = Math.max(0.3F, Math.min(3.0F, pFloat(props, "scoreboardScale", "1.0")));
+            tabListScale = Math.max(0.3F, Math.min(1.5F, pFloat(props, "tabListScale", "1.0")));
             keyboardSoundsFile = props.getProperty("keyboardSoundsFile", "Default Beep");
+            keyboardSoundsEveryKey = Boolean.parseBoolean(props.getProperty("keyboardSoundsEveryKey", "true"));
+            keyboardSoundsVolume = Math.max(0, Math.min(100, pInt(props, "keyboardSoundsVolume", "70")));
             potWarnSoundFile = props.getProperty("potWarnSoundFile", "Default Beep");
             zoomSmoothAnimation = Boolean.parseBoolean(props.getProperty("zoomSmoothAnimation", "true"));
-            zoomAnimationSpeed = Float.parseFloat(props.getProperty("zoomAnimationSpeed", "0.15"));
+            zoomAnimationSpeed = pFloat(props, "zoomAnimationSpeed", "0.15");
             FeatureModules.load(props);
-            editGuiKey = Integer.parseInt(props.getProperty("editGuiKey", "93"));
+            com.voidcyan.client.more.MoreModules.load(props);
+            editGuiKey = pInt(props, "editGuiKey", "93");
             isBigHeadEnabled = Boolean.parseBoolean(props.getProperty("isBigHeadEnabled", "false"));
             bigHeadSelf = Boolean.parseBoolean(props.getProperty("bigHeadSelf", "true"));
             bigHeadFriends = Boolean.parseBoolean(props.getProperty("bigHeadFriends", "true"));
             bigHeadOthers = Boolean.parseBoolean(props.getProperty("bigHeadOthers", "false"));
-            bigHeadScale = Float.parseFloat(props.getProperty("bigHeadScale", "1.5"));
+            bigHeadScale = pFloat(props, "bigHeadScale", "1.5");
             isChinaHatEnabled = Boolean.parseBoolean(props.getProperty("isChinaHatEnabled", "false"));
-            chinaHatRed = Integer.parseInt(props.getProperty("chinaHatRed", "0"));
-            chinaHatGreen = Integer.parseInt(props.getProperty("chinaHatGreen", "0"));
-            chinaHatBlue = Integer.parseInt(props.getProperty("chinaHatBlue", "0"));
+            chinaHatRed = pInt(props, "chinaHatRed", "0");
+            chinaHatGreen = pInt(props, "chinaHatGreen", "0");
+            chinaHatBlue = pInt(props, "chinaHatBlue", "0");
             chinaHatFilled = Boolean.parseBoolean(props.getProperty("chinaHatFilled", "false"));
-            chinaHatSize = Float.parseFloat(props.getProperty("chinaHatSize", "1.0"));
+            chinaHatSize = pFloat(props, "chinaHatSize", "1.0");
+            chinaHatStyle = Math.max(0, Math.min(ChinaHatRenderer.STYLES.length - 1, pInt(props, "chinaHatStyle", "1")));
+            chinaHatThemeColor = Boolean.parseBoolean(props.getProperty("chinaHatThemeColor", "true"));
+            chinaHatColor2 = pInt(props, "chinaHatColor2", String.valueOf(0xFFFFFF));
+            chinaHatTransparency = pInt(props, "chinaHatTransparency", "0");
+            chinaHatHeight = pFloat(props, "chinaHatHeight", "1.0");
+            chinaHatSpin = pInt(props, "chinaHatSpin", "0");
+            chinaHatRim = Boolean.parseBoolean(props.getProperty("chinaHatRim", "true"));
+            chinaHatFullBright = Boolean.parseBoolean(props.getProperty("chinaHatFullBright", "false"));
+            chinaHatShowOn = Math.max(0, Math.min(2, pInt(props, "chinaHatShowOn", "0")));
+            is3dUiEnabled = Boolean.parseBoolean(props.getProperty("is3dUiEnabled", "false"));
+            threeDUiAngle = Math.max(-45, Math.min(45, pInt(props, "threeDUiAngle", "-20")));
+            threeDUiDepth = Math.max(80, Math.min(400, pInt(props, "threeDUiDepth", "160")));
+            threeDUiFollowMouse = Boolean.parseBoolean(props.getProperty("threeDUiFollowMouse", "true"));
+            threeDUiAnimate = Boolean.parseBoolean(props.getProperty("threeDUiAnimate", "true"));
+            threeDUiStyle = Math.max(0, Math.min(1, pInt(props, "threeDUiStyle", "0")));
+            threeDUiThirdPerson = Boolean.parseBoolean(props.getProperty("threeDUiThirdPerson", "true"));
+            threeDUiFacing = Boolean.parseBoolean(props.getProperty("threeDUiFacing", "true"));
             isPlayerEffectEnabled = Boolean.parseBoolean(props.getProperty("isPlayerEffectEnabled", "false"));
-            playerEffectRed = Integer.parseInt(props.getProperty("playerEffectRed", "0"));
-            playerEffectGreen = Integer.parseInt(props.getProperty("playerEffectGreen", "245"));
-            playerEffectBlue = Integer.parseInt(props.getProperty("playerEffectBlue", "255"));
-            playerEffectSize = Float.parseFloat(props.getProperty("playerEffectSize", "2.2"));
-            playerEffectSpin = Float.parseFloat(props.getProperty("playerEffectSpin", "1.0"));
-            playerEffectOpacity = Float.parseFloat(props.getProperty("playerEffectOpacity", "0.9"));
+            com.voidcyan.client.module.HudAnim.load(props);
+            playerEffectRed = pInt(props, "playerEffectRed", "0");
+            playerEffectGreen = pInt(props, "playerEffectGreen", "245");
+            playerEffectBlue = pInt(props, "playerEffectBlue", "255");
+            playerEffectSize = pFloat(props, "playerEffectSize", "2.2");
+            playerEffectSpin = pFloat(props, "playerEffectSpin", "1.0");
+            playerEffectOpacity = pFloat(props, "playerEffectOpacity", "0.9");
             playerEffectOthers = Boolean.parseBoolean(props.getProperty("playerEffectOthers", "false"));
-            playerEffectStyle = Integer.parseInt(props.getProperty("playerEffectStyle", "0"));
+            playerEffectStyle = pInt(props, "playerEffectStyle", "0");
             playerEffectUseTheme = Boolean.parseBoolean(props.getProperty("playerEffectUseTheme", "true"));
             playerEffectGround = Boolean.parseBoolean(props.getProperty("playerEffectGround", "true"));
             jumpEffectEnabled = Boolean.parseBoolean(props.getProperty("jumpEffectEnabled", "true"));
-            jumpEffectStyle = Integer.parseInt(props.getProperty("jumpEffectStyle", "0"));
+            jumpEffectStyle = pInt(props, "jumpEffectStyle", "0");
+            com.voidcyan.client.cosmetic.Cosmetics.load(props);
+            com.voidcyan.client.module.IslandHud.load(props);
+            com.voidcyan.client.module.FlowerField.load(props);
+            com.voidcyan.client.module.CustomSky.load(props);
+            com.voidcyan.client.module.Drugs.load(props);
+            com.voidcyan.client.util.ClickSounds.load(props);
+            com.voidcyan.client.cosmetic.CosmeticSync.load(props);
+            com.voidcyan.client.module.Minimap.load(props);
+            com.voidcyan.client.module.NowPlaying.load(props);
+            com.voidcyan.client.module.PlayerShaderFill.load(props);
+            com.voidcyan.client.module.WorldMap.load(props);
+            com.voidcyan.client.chess.ChessNet.acceptInvites = Boolean.parseBoolean(props.getProperty("chessInvites", "true"));
+            com.voidcyan.client.chess.ChessNet.friendsOnly = Boolean.parseBoolean(props.getProperty("chessFriendsOnly", "false"));
+            com.voidcyan.client.chess.ChessArchive.autoSave = Boolean.parseBoolean(props.getProperty("chessAutoSave", "true"));
+            com.voidcyan.client.screen.BeeDashScreen.best = (int)pLong(props, "beeDashBest", "0");
+            com.voidcyan.client.screen.SettingsStyle.load(props);
+            com.voidcyan.client.screen.CardsLook.load(props);
+            com.voidcyan.client.screen.StandardLook.load(props);
+            com.voidcyan.client.screen.OrbitLook.load(props);
+            com.voidcyan.client.screen.GuiLook.load(props);
+            com.voidcyan.client.screen.PerGuiStyles.load(props);
+            com.voidcyan.client.module.VisualTweaks.load(props);
+            com.voidcyan.client.screen.BaseSettingsScreen.loadFolded(props.getProperty("foldedSections", ""));
+            com.voidcyan.client.util.ClientFonts.load(props);
+            com.voidcyan.client.screen.GuiParts.load(props);
+            com.voidcyan.client.module.KillEffects.load(props);
             jumpEffectUseTheme = Boolean.parseBoolean(props.getProperty("jumpEffectUseTheme", "true"));
-            jumpEffectRed = Integer.parseInt(props.getProperty("jumpEffectRed", "0"));
-            jumpEffectGreen = Integer.parseInt(props.getProperty("jumpEffectGreen", "245"));
-            jumpEffectBlue = Integer.parseInt(props.getProperty("jumpEffectBlue", "255"));
-            jumpEffectSize = Float.parseFloat(props.getProperty("jumpEffectSize", "4.0"));
-            jumpEffectDuration = Float.parseFloat(props.getProperty("jumpEffectDuration", "1.0"));
+            jumpEffectRed = pInt(props, "jumpEffectRed", "0");
+            jumpEffectGreen = pInt(props, "jumpEffectGreen", "245");
+            jumpEffectBlue = pInt(props, "jumpEffectBlue", "255");
+            jumpEffectSize = pFloat(props, "jumpEffectSize", "4.0");
+            jumpEffectDuration = pFloat(props, "jumpEffectDuration", "1.0");
             hitParticlesEnabled = Boolean.parseBoolean(props.getProperty("hitParticlesEnabled", "true"));
-            hitParticleStyle = Integer.parseInt(props.getProperty("hitParticleStyle", "0"));
-            hitParticleCount = Integer.parseInt(props.getProperty("hitParticleCount", "8"));
-            hitParticleSize = Float.parseFloat(props.getProperty("hitParticleSize", "1.0"));
+            hitParticleStyle = pInt(props, "hitParticleStyle", "0");
+            hitParticleCount = pInt(props, "hitParticleCount", "8");
+            hitParticleSize = pFloat(props, "hitParticleSize", "1.0");
+            hitParticleShardColor = pInt(props, "hitParticleShardColor", "11553750") & 0xFFFFFF;
             isInvHighlightEnabled = Boolean.parseBoolean(props.getProperty("isInvHighlightEnabled", "false"));
             invHighlightItems = props.getProperty("invHighlightItems", "minecraft:totem_of_undying");
-            invHighlightRed = Integer.parseInt(props.getProperty("invHighlightRed", "255"));
-            invHighlightGreen = Integer.parseInt(props.getProperty("invHighlightGreen", "0"));
-            invHighlightBlue = Integer.parseInt(props.getProperty("invHighlightBlue", "0"));
+            invHighlightRed = pInt(props, "invHighlightRed", "255");
+            invHighlightGreen = pInt(props, "invHighlightGreen", "0");
+            invHighlightBlue = pInt(props, "invHighlightBlue", "0");
             isMouseStrokesEnabled = Boolean.parseBoolean(props.getProperty("isMouseStrokesEnabled", "false"));
-            mouseStrokesX = Integer.parseInt(props.getProperty("mouseStrokesX", "100"));
-            mouseStrokesY = Integer.parseInt(props.getProperty("mouseStrokesY", "100"));
-            mouseStrokesScale = Float.parseFloat(props.getProperty("mouseStrokesScale", "1.0"));
+            mouseStrokesX = pInt(props, "mouseStrokesX", "100");
+            mouseStrokesY = pInt(props, "mouseStrokesY", "100");
+            mouseStrokesScale = pFloat(props, "mouseStrokesScale", "1.0");
             mouseStrokesShowCross = Boolean.parseBoolean(props.getProperty("mouseStrokesShowCross", "true"));
-            mouseStrokesSensitivity = Float.parseFloat(props.getProperty("mouseStrokesSensitivity", "2.0"));
-            mouseStrokesSymbolRed = Integer.parseInt(props.getProperty("mouseStrokesSymbolRed", "0"));
-            mouseStrokesSymbolGreen = Integer.parseInt(props.getProperty("mouseStrokesSymbolGreen", "150"));
-            mouseStrokesSymbolBlue = Integer.parseInt(props.getProperty("mouseStrokesSymbolBlue", "255"));
-            mouseStrokesBoxRed = Integer.parseInt(props.getProperty("mouseStrokesBoxRed", "255"));
-            mouseStrokesBoxGreen = Integer.parseInt(props.getProperty("mouseStrokesBoxGreen", "255"));
-            mouseStrokesBoxBlue = Integer.parseInt(props.getProperty("mouseStrokesBoxBlue", "255"));
+            mouseStrokesSensitivity = pFloat(props, "mouseStrokesSensitivity", "2.0");
+            mouseStrokesSymbolRed = pInt(props, "mouseStrokesSymbolRed", "0");
+            mouseStrokesSymbolGreen = pInt(props, "mouseStrokesSymbolGreen", "150");
+            mouseStrokesSymbolBlue = pInt(props, "mouseStrokesSymbolBlue", "255");
+            mouseStrokesBoxRed = pInt(props, "mouseStrokesBoxRed", "255");
             isTransparentShieldEnabled = Boolean.parseBoolean(props.getProperty("isTransparentShieldEnabled", "false"));
-            transparentShieldOpacity = Integer.parseInt(props.getProperty("transparentShieldOpacity", "40"));
+            transparentShieldOpacity = pInt(props, "transparentShieldOpacity", "40");
             isLogoutSpotsEnabled = Boolean.parseBoolean(props.getProperty("isLogoutSpotsEnabled", "false"));
             logoutSpotsDetectDisappears = Boolean.parseBoolean(props.getProperty("logoutSpotsDetectDisappears", "true"));
             logoutSpotsLeaveMessages = Boolean.parseBoolean(props.getProperty("logoutSpotsLeaveMessages", "true"));
             logoutSpotsIgnoreFriends = Boolean.parseBoolean(props.getProperty("logoutSpotsIgnoreFriends", "true"));
             logoutSpotsCreateWaypoints = Boolean.parseBoolean(props.getProperty("logoutSpotsCreateWaypoints", "false"));
-            logoutSpotsSaveRotation = Boolean.parseBoolean(props.getProperty("logoutSpotsSaveRotation", "false"));
-            logoutSpotsSaveHeldItem = Boolean.parseBoolean(props.getProperty("logoutSpotsSaveHeldItem", "false"));
-            primaryColorR = Integer.parseInt(props.getProperty("primaryColorR", "0"));
-            primaryColorG = Integer.parseInt(props.getProperty("primaryColorG", "255"));
-            primaryColorB = Integer.parseInt(props.getProperty("primaryColorB", "255"));
-            secondaryColorR = Integer.parseInt(props.getProperty("secondaryColorR", "255"));
-            secondaryColorG = Integer.parseInt(props.getProperty("secondaryColorG", "0"));
-            secondaryColorB = Integer.parseInt(props.getProperty("secondaryColorB", "255"));
+            logoutSpotsSaveRotation = Boolean.parseBoolean(props.getProperty("logoutSpotsSaveRotation", "true"));
+            logoutSpotsSaveHeldItem = Boolean.parseBoolean(props.getProperty("logoutSpotsSaveHeldItem", "true"));
+            logoutSpotsSound = Boolean.parseBoolean(props.getProperty("logoutSpotsSound", "true"));
+            logoutSpotsRemoveOnRejoin = Boolean.parseBoolean(props.getProperty("logoutSpotsRemoveOnRejoin", "true"));
+            logoutSpotsThroughWalls = Boolean.parseBoolean(props.getProperty("logoutSpotsThroughWalls", "true"));
+            logoutSpotsExpireMinutes = Math.max(0, Math.min(1440, pInt(props, "logoutSpotsExpireMinutes", "60")));
+            primaryColorR = pInt(props, "primaryColorR", "0");
+            primaryColorG = pInt(props, "primaryColorG", "255");
+            primaryColorB = pInt(props, "primaryColorB", "255");
+            secondaryColorR = pInt(props, "secondaryColorR", "255");
+            secondaryColorG = pInt(props, "secondaryColorG", "0");
+            secondaryColorB = pInt(props, "secondaryColorB", "255");
             rgbChromaEnabled = Boolean.parseBoolean(props.getProperty("rgbChromaEnabled", "false"));
             colorTheme = props.getProperty("colorTheme", "Cyan");
-            rgbSpeed = Integer.parseInt(props.getProperty("rgbSpeed", "5"));
-            hudFpsLimit = Integer.parseInt(props.getProperty("hudFpsLimit", "0"));
+            rgbSpeed = pInt(props, "rgbSpeed", "5");
+            hudFpsLimit = pInt(props, "hudFpsLimit", "0");
             CustomF3Manager.load(props);
             DeathInfoManager.load(props);
-         } catch (IOException var11) {
-            var11.printStackTrace();
+         } catch (Exception e) {
+            System.err.println("[VoidCyan] Could not fully load config, using defaults for the rest: " + e);
          }
       }
+   }
+
+   private static int pInt(Properties p, String key, String def) {
+      try { return Integer.parseInt(p.getProperty(key, def).trim()); } catch (Exception e) { return Integer.parseInt(def); }
+   }
+
+   private static float pFloat(Properties p, String key, String def) {
+      try { return Float.parseFloat(p.getProperty(key, def).trim()); } catch (Exception e) { return Float.parseFloat(def); }
+   }
+
+   private static double pDouble(Properties p, String key, String def) {
+      try { return Double.parseDouble(p.getProperty(key, def).trim()); } catch (Exception e) { return Double.parseDouble(def); }
+   }
+
+   private static long pLong(Properties p, String key, String def) {
+      try { return Long.parseLong(p.getProperty(key, def).trim()); } catch (Exception e) { return Long.parseLong(def); }
    }
 
    public static void syncDamageHeartsToModule() {
@@ -2294,17 +2817,46 @@ public class VoidCyanClient implements ClientModInitializer {
       configDirty = false;
       Properties props = new Properties();
       props.setProperty("invHudEnabled", String.valueOf(isInvHudEnabled));
-      props.setProperty("guiBgEnabled", String.valueOf(guiBgEnabled));
       props.setProperty("editGuiBgEnabled", String.valueOf(editGuiBgEnabled));
       props.setProperty("clickGuiBgEnabled", String.valueOf(clickGuiBgEnabled));
       props.setProperty("guiBgOpacity", String.valueOf(guiBgOpacity));
       props.setProperty("guiBackgroundImagePath", guiBackgroundImagePath);
-      props.setProperty("guiProfile", String.valueOf(guiProfile));
       props.setProperty("optimizeItems", String.valueOf(OptimizeManager.optimizeItems));
       props.setProperty("optimizeChests", String.valueOf(OptimizeManager.optimizeChests));
       props.setProperty("optimizeSigns", String.valueOf(OptimizeManager.optimizeSigns));
       props.setProperty("optimizePlayers", String.valueOf(OptimizeManager.optimizePlayers));
+      props.setProperty("optimizeGlassBlocksView", String.valueOf(OptimizeManager.glassBlocksView));
+      props.setProperty("optimizeCullHiddenMobs", String.valueOf(OptimizeManager.cullHiddenMobs));
+      props.setProperty("optimizeEntityDistance", String.valueOf(OptimizeManager.entityDistance));
+      props.setProperty("optimizeBlockEntityDistance", String.valueOf(OptimizeManager.blockEntityDistance));
+      props.setProperty("optimizeHideBlockParticles", String.valueOf(OptimizeManager.hideBlockParticles));
+      props.setProperty("optimizeHideExplosionParticles", String.valueOf(OptimizeManager.hideExplosionParticles));
+      props.setProperty("optimizeHideWeather", String.valueOf(OptimizeManager.hideWeather));
+      props.setProperty("optimizeUnfocusedFps", String.valueOf(OptimizeManager.unfocusedFps));
+      props.setProperty("optimizeAfkFps", String.valueOf(OptimizeManager.afkFps));
+      props.setProperty("optimizeParticleCap", String.valueOf(OptimizeManager.particleCapPerTick));
+      props.setProperty("optimizeParticleDistance", String.valueOf(OptimizeManager.particleDistance));
+      props.setProperty("optimizeNameTagDistance", String.valueOf(OptimizeManager.nameTagDistance));
+      props.setProperty("optimizeHideClouds", String.valueOf(OptimizeManager.hideClouds));
+      props.setProperty("optimizeFreezeTextures", String.valueOf(OptimizeManager.freezeTextureAnimations));
+      props.setProperty("optimizeCleanOnLeave", String.valueOf(OptimizeManager.cleanOnLeave));
+      props.setProperty("optimizeRenderDistanceCap", String.valueOf(OptimizeManager.renderDistanceCap));
+      props.setProperty("optimizeCullHiddenEntities", String.valueOf(OptimizeManager.cullHiddenEntities));
+      props.setProperty("optimizeCullHiddenBlockEntities", String.valueOf(OptimizeManager.cullHiddenBlockEntities));
+      props.setProperty("optimizeAdaptiveTargetFps", String.valueOf(OptimizeManager.adaptiveTargetFps));
+      props.setProperty("optimizeVideoBackup", com.voidcyan.client.OptimizeVideo.backup);
+      props.setProperty("hudRenderFpsLimit", String.valueOf(OptimizeManager.hudFpsLimit));
       props.setProperty("optimizeSignTextDistance", String.valueOf(OptimizeManager.signTextDistance));
+      props.setProperty("optimizeSoundSpam", String.valueOf(OptimizeManager.optimizeSoundSpam));
+      props.setProperty("optimizePistons", String.valueOf(OptimizeManager.optimizePistons));
+      props.setProperty("optimizeChestLids", String.valueOf(OptimizeManager.optimizeChestLids));
+      props.setProperty("optimizeTnt", String.valueOf(OptimizeManager.optimizeTnt));
+      props.setProperty("optimizeXpOrbs", String.valueOf(OptimizeManager.optimizeXpOrbs));
+      props.setProperty("optimizeFallingBlocks", String.valueOf(OptimizeManager.optimizeFallingBlocks));
+      props.setProperty("optimizeFireworks", String.valueOf(OptimizeManager.optimizeFireworks));
+      props.setProperty("optimizeItemFrames", String.valueOf(OptimizeManager.optimizeItemFrames));
+      props.setProperty("optimizeShadows", String.valueOf(OptimizeManager.optimizeShadows));
+      props.setProperty("optimizePersistentChunks", String.valueOf(OptimizeManager.optimizePersistentChunks));
       props.setProperty("critEffects", String.valueOf(CritEffectsManager.enabled));
       props.setProperty("fpsCounterEnabled", String.valueOf(isFpsCounterEnabled));
       props.setProperty("coordinatesEnabled", String.valueOf(isCoordinatesEnabled));
@@ -2313,6 +2865,8 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("nickHiderEnabled", String.valueOf(isNickHiderEnabled));
       props.setProperty("peerNickEnabled", String.valueOf(isPeerNickEnabled));
       props.setProperty("peerNicknames", peerNicknames);
+      props.setProperty("peerNickMode", String.valueOf(peerNickMode));
+      props.setProperty("peerNickEveryone", peerNickEveryone);
       props.setProperty("invHudShowBorders", String.valueOf(invHudShowBorders));
       props.setProperty("invHudGlow", String.valueOf(invHudGlow));
       props.setProperty("armorStatusGlow", String.valueOf(armorStatusGlow));
@@ -2338,7 +2892,6 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("nickHiderUseCustomColor", String.valueOf(nickHiderUseCustomColor));
       props.setProperty("nickHiderColor", String.valueOf(nickHiderColor));
       props.setProperty("invHudBorderThickness", String.valueOf(invHudBorderThickness));
-      props.setProperty("invHudBorderColor", String.valueOf(invHudBorderColor));
       props.setProperty("invHudShowHotbar", String.valueOf(invHudShowHotbar));
       props.setProperty("invHudTransparent", String.valueOf(invHudTransparent));
       props.setProperty("invHudShowItemCount", String.valueOf(invHudShowItemCount));
@@ -2346,6 +2899,9 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("isTargetHudEnabled", String.valueOf(isTargetHudEnabled));
       props.setProperty("isStatsHudEnabled", String.valueOf(isStatsHudEnabled));
       props.setProperty("isFreelookEnabled", String.valueOf(isFreelookEnabled));
+      props.setProperty("freelookAutoContainer", String.valueOf(freelookAutoContainer));
+      props.setProperty("freelookAutoFollow", String.valueOf(freelookAutoFollow));
+      props.setProperty("tiltedGuis", String.valueOf(tiltedGuis));
       props.setProperty("isZoomEnabled", String.valueOf(isZoomEnabled));
       props.setProperty("isFullbrightEnabled", String.valueOf(isFullbrightEnabled));
       props.setProperty("isBigItemsEnabled", String.valueOf(isBigItemsEnabled));
@@ -2383,6 +2939,125 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("isDropPreventionEnabled", String.valueOf(isDropPreventionEnabled));
       props.setProperty("dropPreventionItems", String.valueOf(dropPreventionItems));
       props.setProperty("isHitColorEnabled", String.valueOf(isHitColorEnabled));
+      props.setProperty("isHurtTimeEnabled", String.valueOf(isHurtTimeEnabled));
+      props.setProperty("isRobbedCheckEnabled", String.valueOf(isRobbedCheckEnabled));
+      props.setProperty("robbedShowAdded", String.valueOf(robbedShowAdded));
+      props.setProperty("isCustomHotbarEnabled", String.valueOf(isCustomHotbarEnabled));
+      props.setProperty("customHotbarStyleSlots", String.valueOf(customHotbarStyleSlots));
+      props.setProperty("customHotbarOpacity", String.valueOf(customHotbarOpacity));
+      props.setProperty("customHotbarStyle", String.valueOf(customHotbarStyle));
+      props.setProperty("customHotbarKeybinds", String.valueOf(customHotbarKeybinds));
+      props.setProperty("customHotbarSmooth", String.valueOf(customHotbarSmooth));
+      props.setProperty("customHotbarTotals", String.valueOf(customHotbarTotals));
+      props.setProperty("customHotbarDurabilityWarn", String.valueOf(customHotbarDurabilityWarn));
+      props.setProperty("customHotbarShowOffhand", String.valueOf(customHotbarShowOffhand));
+      props.setProperty("customHotbarDamageTrail", String.valueOf(customHotbarDamageTrail));
+      props.setProperty("customHotbarThemeBars", String.valueOf(customHotbarThemeBars));
+      props.setProperty("inventoryRecipeRight", String.valueOf(inventoryRecipeRight));
+      props.setProperty("isHotbarKeysEnabled", String.valueOf(isHotbarKeysEnabled));
+      props.setProperty("hotbarKeysScale", String.valueOf(hotbarKeysScale));
+      props.setProperty("hotbarKeysColor", String.valueOf(hotbarKeysColor));
+      props.setProperty("hotbarKeysShadow", String.valueOf(hotbarKeysShadow));
+      props.setProperty("chatPeekKey", String.valueOf(chatPeekKey));
+      props.setProperty("chatPeekMode", String.valueOf(chatPeekMode));
+      props.setProperty("chatPeekOpacity", String.valueOf(chatPeekOpacity));
+      props.setProperty("isChatMessageHeadsEnabled", String.valueOf(isChatMessageHeadsEnabled));
+      props.setProperty("isContainerSearchEnabled", String.valueOf(isContainerSearchEnabled));
+      props.setProperty("containerSearchDarkness", String.valueOf(containerSearchDarkness));
+      props.setProperty("isHealCounterEnabled", String.valueOf(isHealCounterEnabled));
+      props.setProperty("healCounterPotions", String.valueOf(healCounterPotions));
+      props.setProperty("healCounterSoups", String.valueOf(healCounterSoups));
+      props.setProperty("healCounterHideEmpty", String.valueOf(healCounterHideEmpty));
+      props.setProperty("healCounterTheme", String.valueOf(healCounterTheme));
+      props.setProperty("healCounterOpacity", String.valueOf(healCounterOpacity));
+      props.setProperty("healCounterX", String.valueOf(healCounterX));
+      props.setProperty("healCounterY", String.valueOf(healCounterY));
+      props.setProperty("healCounterScale", String.valueOf(healCounterScale));
+      props.setProperty("isItemNotifEnabled", String.valueOf(isItemNotifEnabled));
+      props.setProperty("itemNotifIcon", String.valueOf(itemNotifIcon));
+      props.setProperty("itemNotifName", String.valueOf(itemNotifName));
+      props.setProperty("itemNotifAmount", String.valueOf(itemNotifAmount));
+      props.setProperty("itemNotifEnchants", String.valueOf(itemNotifEnchants));
+      props.setProperty("itemNotifDurability", String.valueOf(itemNotifDurability));
+      props.setProperty("itemNotifMerge", String.valueOf(itemNotifMerge));
+      props.setProperty("itemNotifDuration", String.valueOf(itemNotifDuration));
+      props.setProperty("itemNotifMax", String.valueOf(itemNotifMax));
+      props.setProperty("itemNotifTheme", String.valueOf(itemNotifTheme));
+      props.setProperty("itemNotifAnimation", String.valueOf(itemNotifAnimation));
+      props.setProperty("itemNotifOpacity", String.valueOf(itemNotifOpacity));
+      props.setProperty("itemNotifX", String.valueOf(itemNotifX));
+      props.setProperty("itemNotifY", String.valueOf(itemNotifY));
+      props.setProperty("itemNotifScale", String.valueOf(itemNotifScale));
+      props.setProperty("isActionDelayEnabled", String.valueOf(isActionDelayEnabled));
+      props.setProperty("actionDelayPlace", String.valueOf(actionDelayPlace));
+      props.setProperty("actionDelayBreak", String.valueOf(actionDelayBreak));
+      props.setProperty("actionDelayAttack", String.valueOf(actionDelayAttack));
+      props.setProperty("actionDelayUse", String.valueOf(actionDelayUse));
+      props.setProperty("actionDelayMode", String.valueOf(actionDelayMode));
+      props.setProperty("actionDelayTheme", String.valueOf(actionDelayTheme));
+      props.setProperty("actionDelayAnimation", String.valueOf(actionDelayAnimation));
+      props.setProperty("actionDelayMaxHistory", String.valueOf(actionDelayMaxHistory));
+      props.setProperty("actionDelayFadeDelay", String.valueOf(actionDelayFadeDelay));
+      props.setProperty("actionDelayOpacity", String.valueOf(actionDelayOpacity));
+      props.setProperty("actionDelayDynamicColors", String.valueOf(actionDelayDynamicColors));
+      props.setProperty("actionDelayIcons", String.valueOf(actionDelayIcons));
+      props.setProperty("actionDelayLabels", String.valueOf(actionDelayLabels));
+      props.setProperty("actionDelayX", String.valueOf(actionDelayX));
+      props.setProperty("actionDelayY", String.valueOf(actionDelayY));
+      props.setProperty("actionDelayScale", String.valueOf(actionDelayScale));
+      props.setProperty("isGroundDistEnabled", String.valueOf(isGroundDistEnabled));
+      props.setProperty("groundDistOnlyInAir", String.valueOf(groundDistOnlyInAir));
+      props.setProperty("groundDistLabel", String.valueOf(groundDistLabel));
+      props.setProperty("groundDistColors", String.valueOf(groundDistColors));
+      props.setProperty("groundDistDecimals", String.valueOf(groundDistDecimals));
+      props.setProperty("groundDistTheme", String.valueOf(groundDistTheme));
+      props.setProperty("groundDistOpacity", String.valueOf(groundDistOpacity));
+      props.setProperty("groundDistX", String.valueOf(groundDistX));
+      props.setProperty("groundDistY", String.valueOf(groundDistY));
+      props.setProperty("groundDistScale", String.valueOf(groundDistScale));
+      props.setProperty("hurtTimeColor", String.valueOf(hurtTimeColor));
+      props.setProperty("hurtTimeAlpha", String.valueOf(hurtTimeAlpha));
+      props.setProperty("hurtTimePlayers", String.valueOf(hurtTimePlayers));
+      props.setProperty("hurtTimeMobs", String.valueOf(hurtTimeMobs));
+      props.setProperty("hurtTimeSelf", String.valueOf(hurtTimeSelf));
+      props.setProperty("hurtTimeArmor", String.valueOf(hurtTimeArmor));
+      props.setProperty("isHandShaderEnabled", String.valueOf(isHandShaderEnabled));
+      props.setProperty("handShaderColor", String.valueOf(handShaderColor));
+      props.setProperty("handShaderAlpha", String.valueOf(handShaderAlpha));
+      props.setProperty("handShaderTextured", String.valueOf(handShaderTextured));
+      props.setProperty("handShaderGradient", String.valueOf(handShaderGradient));
+      props.setProperty("handShaderColor2", String.valueOf(handShaderColor2));
+      props.setProperty("handShaderOutline", String.valueOf(handShaderOutline));
+      props.setProperty("handShaderLineWidth", String.valueOf(handShaderLineWidth));
+      props.setProperty("handShaderArm", String.valueOf(handShaderArm));
+      props.setProperty("handShaderItems", String.valueOf(handShaderItems));
+      props.setProperty("handShaderStyle", String.valueOf(handShaderStyle));
+      props.setProperty("handShaderRainbow", String.valueOf(handShaderRainbow));
+      props.setProperty("isPlayerShaderEnabled", String.valueOf(isPlayerShaderEnabled));
+      props.setProperty("guiAtmosphere", String.valueOf(guiAtmosphere));
+      props.setProperty("guiAtmosphereEnabled", String.valueOf(guiAtmosphereEnabled));
+      props.setProperty("guiCursorLight", String.valueOf(guiCursorLight));
+      props.setProperty("guiParallax", String.valueOf(guiParallax));
+      props.setProperty("guiCursorLightColor", String.valueOf(guiCursorLightColor));
+      props.setProperty("guiEnvironment", String.valueOf(guiEnvironment));
+      props.setProperty("guiAtmoOpacity", String.valueOf(guiAtmoOpacity));
+      props.setProperty("guiEnvOpacity", String.valueOf(guiEnvOpacity));
+      props.setProperty("guiCardOpacity", String.valueOf(guiCardOpacity));
+      props.setProperty("isWorldEnvEnabled", String.valueOf(isWorldEnvEnabled));
+      props.setProperty("worldEnvType", String.valueOf(worldEnvType));
+      props.setProperty("worldEnvRate", String.valueOf(worldEnvRate));
+      props.setProperty("worldEnvRadius", String.valueOf(worldEnvRadius));
+      props.setProperty("worldEnvFogMode", String.valueOf(worldEnvFogMode));
+      props.setProperty("worldEnvWind", String.valueOf(worldEnvWind));
+      props.setProperty("worldEnvSize", String.valueOf(worldEnvSize));
+      props.setProperty("worldEnvSounds", String.valueOf(worldEnvSounds));
+      props.setProperty("worldEnvPuddles", String.valueOf(worldEnvPuddles));
+      props.setProperty("worldEnvFogRadius", String.valueOf(worldEnvFogRadius));
+      props.setProperty("worldEnvFogColor", String.valueOf(worldEnvFogColor));
+      props.setProperty("playerShaderColor", String.valueOf(playerShaderColor));
+      props.setProperty("playerShaderSelf", String.valueOf(playerShaderSelf));
+      props.setProperty("playerShaderRainbow", String.valueOf(playerShaderRainbow));
+      props.setProperty("playerShaderRange", String.valueOf(playerShaderRange));
       props.setProperty("hitColorApplyToSelf", String.valueOf(hitColorApplyToSelf));
       props.setProperty("hitColorApplyToArmor", String.valueOf(hitColorApplyToArmor));
       props.setProperty("hitColorApplyToArmorStands", String.valueOf(hitColorApplyToArmorStands));
@@ -2435,8 +3110,8 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("isPortalEnabled", String.valueOf(isPortalEnabled));
       props.setProperty("isFireEnabled", String.valueOf(isFireEnabled));
       props.setProperty("isViewModelEnabled", String.valueOf(isViewModelEnabled));
-      props.setProperty("isMainHandViewModelEnabled", String.valueOf(isMainHandViewModelEnabled));
-      props.setProperty("isOffHandViewModelEnabled", String.valueOf(isOffHandViewModelEnabled));
+      props.setProperty("vmMainHandOn", String.valueOf(isMainHandViewModelEnabled));
+      props.setProperty("vmOffHandOn", String.valueOf(isOffHandViewModelEnabled));
       props.setProperty("mainHandGlobal", mainHandGlobal.serialize());
       props.setProperty("offHandGlobal", offHandGlobal.serialize());
       props.stringPropertyNames().stream().filter(k -> k.startsWith("vmMain_") || k.startsWith("vmOff_")).forEach(props::remove);
@@ -2451,6 +3126,7 @@ public class VoidCyanClient implements ClientModInitializer {
 
       props.setProperty("isItemAnimationsEnabled", String.valueOf(isItemAnimationsEnabled));
       props.setProperty("itemAnimationMode", String.valueOf(itemAnimationMode));
+      props.setProperty("itemAnimationSwingDuration", String.valueOf(itemAnimationSwingDuration));
       props.setProperty("customSwingPitch", String.valueOf(customSwingPitch));
       props.setProperty("customSwingYaw", String.valueOf(customSwingYaw));
       props.setProperty("customSwingRoll", String.valueOf(customSwingRoll));
@@ -2464,8 +3140,13 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("isChatHeadsEnabled", String.valueOf(isChatHeadsEnabled));
       props.setProperty("isShulkerPreviewEnabled", String.valueOf(isShulkerPreviewEnabled));
       props.setProperty("shulkerPreviewKey", String.valueOf(shulkerPreviewKey));
+      props.setProperty("shulkerPreviewHoldOnly", String.valueOf(shulkerPreviewNeedKey));
       props.setProperty("shulkerPreviewLockKey", String.valueOf(shulkerPreviewLockKey));
       props.setProperty("isChatModuleEnabled", String.valueOf(isChatModuleEnabled));
+      props.setProperty("chatEditHud", String.valueOf(chatEditHud));
+      props.setProperty("chatHudX", String.valueOf(chatHudX));
+      props.setProperty("chatHudY", String.valueOf(chatHudY));
+      props.setProperty("chatHudScale", String.valueOf(chatHudScale));
       props.setProperty("isChatUnlimitedHistoryEnabled", String.valueOf(isChatUnlimitedHistoryEnabled));
       props.setProperty("isChatRangeFilterEnabled", String.valueOf(isChatRangeFilterEnabled));
       props.setProperty("chatRangeFilterDistance", String.valueOf(chatRangeFilterDistance));
@@ -2503,6 +3184,12 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("entityCounterShowAnimals", String.valueOf(entityCounterShowAnimals));
       props.setProperty("entityCounterShowItems", String.valueOf(entityCounterShowItems));
       props.setProperty("entityCounterShowTotal", String.valueOf(entityCounterShowTotal));
+      props.setProperty("isDonutRegionsEnabled", String.valueOf(isDonutRegionsEnabled));
+      props.setProperty("donutRegionsX", String.valueOf(donutRegionsX));
+      props.setProperty("donutRegionsY", String.valueOf(donutRegionsY));
+      props.setProperty("donutRegionsScale", String.valueOf(donutRegionsScale));
+      props.setProperty("donutRegionsShowLegend", String.valueOf(donutRegionsShowLegend));
+      props.setProperty("donutRegionsShowCoords", String.valueOf(donutRegionsShowCoords));
       props.setProperty("isIrlClockEnabled", String.valueOf(isIrlClockEnabled));
       props.setProperty("isIrlDateEnabled", String.valueOf(isIrlDateEnabled));
       props.setProperty("isIrlClock24Hour", String.valueOf(isIrlClock24Hour));
@@ -2571,6 +3258,9 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("allTimeAnchorsBlown", String.valueOf(allTimeAnchorsBlown));
       props.setProperty("allTimeAnchorsCharged", String.valueOf(allTimeAnchorsCharged));
       props.setProperty("allTimePlayTimeTicks", String.valueOf(allTimePlayTimeTicks));
+      props.setProperty("statsSeal", com.voidcyan.client.util.StatsSeal.of(sealedStatsText(props)));
+      com.voidcyan.client.module.HudBox.save(props);
+      com.voidcyan.client.module.HudAlign.save(props);
       props.setProperty("sessionBlocksBroken", String.valueOf(sessionBlocksBroken));
       props.setProperty("sessionBlocksPlaced", String.valueOf(sessionBlocksPlaced));
       props.setProperty("sessionCrystalsPlaced", String.valueOf(sessionCrystalsPlaced));
@@ -2606,6 +3296,9 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("attackIndicatorAllowNonLiving", String.valueOf(attackIndicatorAllowNonLiving));
       props.setProperty("antiBot", String.valueOf(antiBot));
       props.setProperty("attackIndicatorAlwaysActive", String.valueOf(attackIndicatorAlwaysActive));
+      props.setProperty("attackIndicatorGlow", String.valueOf(attackIndicatorGlow));
+      props.setProperty("attackIndicatorHitFlash", String.valueOf(attackIndicatorHitFlash));
+      props.setProperty("attackIndicatorSmooth", String.valueOf(attackIndicatorSmooth));
       props.setProperty("attackIndicatorStyle", attackIndicatorStyle);
       props.setProperty("attackIndicatorLiveTime", String.valueOf(attackIndicatorLiveTime));
       props.setProperty("isAttackHudEnabled", String.valueOf(isAttackHudEnabled));
@@ -2616,20 +3309,20 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("attackIndicatorLegacyTexture", attackIndicatorLegacyTexture);
       props.setProperty("attackIndicatorLegacyRollSpeed", String.valueOf(attackIndicatorLegacyRollSpeed));
       props.setProperty("attackIndicatorLegacyScale", String.valueOf(attackIndicatorLegacyScale));
-      props.setProperty("attackIndicatorLegacyAlpha", String.valueOf(attackIndicatorLegacyAlpha));
-      props.setProperty("attackIndicatorSoulStyle", attackIndicatorSoulStyle);
-      props.setProperty("attackIndicatorSoulTexture", attackIndicatorSoulTexture);
-      props.setProperty("attackIndicatorSoulLength", String.valueOf(attackIndicatorSoulLength));
-      props.setProperty("attackIndicatorSoulFactor", String.valueOf(attackIndicatorSoulFactor));
-      props.setProperty("attackIndicatorSoulShaking", String.valueOf(attackIndicatorSoulShaking));
-      props.setProperty("attackIndicatorSoulAmplitude", String.valueOf(attackIndicatorSoulAmplitude));
-      props.setProperty("attackIndicatorSoulRadius", String.valueOf(attackIndicatorSoulRadius));
-      props.setProperty("attackIndicatorSoulStartSize", String.valueOf(attackIndicatorSoulStartSize));
-      props.setProperty("attackIndicatorSoulEndSize", String.valueOf(attackIndicatorSoulEndSize));
-      props.setProperty("attackIndicatorSoulScale", String.valueOf(attackIndicatorSoulScale));
-      props.setProperty("attackIndicatorSoulSubdivision", String.valueOf(attackIndicatorSoulSubdivision));
       props.setProperty("attackIndicatorTopkaRadius", String.valueOf(attackIndicatorTopkaRadius));
       props.setProperty("attackIndicatorTopkaSpeed", String.valueOf(attackIndicatorTopkaSpeed));
+      props.setProperty("targetIndicatorLineThickness", String.valueOf(targetIndicatorLineThickness));
+      props.setProperty("targetIndicatorLineLength", String.valueOf(targetIndicatorLineLength));
+      props.setProperty("targetIndicatorOpacity", String.valueOf(targetIndicatorOpacity));
+      props.setProperty("targetIndicatorColorMode", targetIndicatorColorMode);
+      props.setProperty("targetIndicatorColor1", String.valueOf(targetIndicatorColor1));
+      props.setProperty("targetIndicatorColor2", String.valueOf(targetIndicatorColor2));
+      props.setProperty("targetIndicatorOrbType", targetIndicatorOrbType);
+      props.setProperty("amethystFloatCount", String.valueOf(amethystFloatCount));
+      props.setProperty("amethystFloating", String.valueOf(amethystFloating));
+      props.setProperty("orbCount", String.valueOf(orbCount));
+      props.setProperty("orbFloating", String.valueOf(orbFloating));
+      props.setProperty("targetIndicatorPosition", targetIndicatorPosition);
       props.setProperty("damageHeartsShowPlayers", String.valueOf(DamageHeartsModule.showPlayers));
       props.setProperty("damageHeartsShowHostile", String.valueOf(DamageHeartsModule.showHostile));
       props.setProperty("damageHeartsShowPassive", String.valueOf(DamageHeartsModule.showPassive));
@@ -2638,31 +3331,29 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("damageHeartsHeartScale", String.valueOf(DamageHeartsModule.heartScale));
       props.setProperty("damageHeartsFadeTime", String.valueOf(DamageHeartsModule.fadeTime));
       props.setProperty("damageHeartsLifetime", String.valueOf(DamageHeartsModule.lifetime));
-      props.setProperty("damageHeartsGlowEnabled", String.valueOf(DamageHeartsModule.glowEnabled));
-      props.setProperty("damageHeartsCritGlowEnabled", String.valueOf(DamageHeartsModule.critGlowEnabled));
       props.setProperty("damageHeartsRainbowMode", String.valueOf(DamageHeartsModule.rainbowMode));
       props.setProperty("damageHeartsShowNumeric", String.valueOf(DamageHeartsModule.showNumeric));
-      props.setProperty("damageHeartsDistanceScaling", String.valueOf(DamageHeartsModule.distanceScaling));
       props.setProperty("damageHeartsRotationSpeed", String.valueOf(DamageHeartsModule.rotationSpeed));
-      props.setProperty("damageHeartsMovementSpeed", String.valueOf(DamageHeartsModule.movementSpeed));
       props.setProperty("damageHeartsRenderDistance", String.valueOf(DamageHeartsModule.renderDistance));
       props.setProperty("damageHeartsCombineDelayMs", String.valueOf(DamageHeartsModule.combineDelayMs));
       props.setProperty("damageHeartsGoldenHeartsMode", String.valueOf(DamageHeartsModule.goldenHeartsMode));
+      props.setProperty("damageHeartsShowHearts", String.valueOf(DamageHeartsModule.showHearts));
+      props.setProperty("damageHeartsNumberStyle", String.valueOf(DamageHeartsModule.numberStyle));
+      props.setProperty("damageHeartsNumberScale", String.valueOf(DamageHeartsModule.numberScale));
       props.setProperty("armorStatusX", String.valueOf(armorStatusX));
       props.setProperty("armorStatusY", String.valueOf(armorStatusY));
       props.setProperty("armorStatusDisplayMode", String.valueOf(armorStatusDisplayMode));
       props.setProperty("armorStatusShowDurabilityBar", String.valueOf(armorStatusShowDurabilityBar));
       props.setProperty("armorStatusDurabilityBarColor", String.valueOf(armorStatusDurabilityBarColor));
       props.setProperty("armorStatusShowEmptySlots", String.valueOf(armorStatusShowEmptySlots));
+      props.setProperty("armorStatusVanillaSlots", String.valueOf(armorStatusVanillaSlots));
       props.setProperty("armorStatusOrientation", String.valueOf(armorStatusOrientation));
       props.setProperty("armorStatusWarningThreshold", String.valueOf(armorStatusWarningThreshold));
       props.setProperty("armorStatusWarningSound", String.valueOf(armorStatusWarningSound));
-      props.setProperty("armorStatusWarningSoundType", String.valueOf(armorStatusWarningSoundType));
       props.setProperty("armorStatusTransparentBg", String.valueOf(armorStatusTransparentBg));
       props.setProperty("armorStatusWarningSoundFile", armorStatusWarningSoundFile);
       props.setProperty("lowHealthAlarmSoundFile", lowHealthAlarmSoundFile);
       props.setProperty("isKeyboardSoundsEnabled", String.valueOf(isKeyboardSoundsEnabled));
-      props.setProperty("isChatPersistEnabled", String.valueOf(isChatPersistEnabled));
       props.setProperty("playerModelOthers", String.valueOf(playerModelOthers));
       props.setProperty("playerModelHideArmor", String.valueOf(playerModelHideArmor));
       props.setProperty("playerModelHideHeld", String.valueOf(playerModelHideHeld));
@@ -2670,13 +3361,17 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("scoreboardOffsetX", String.valueOf(scoreboardOffsetX));
       props.setProperty("scoreboardOffsetY", String.valueOf(scoreboardOffsetY));
       props.setProperty("scoreboardColor", String.valueOf(scoreboardColor));
+      props.setProperty("scoreboardScale", String.valueOf(scoreboardScale));
+      props.setProperty("tabListScale", String.valueOf(tabListScale));
       props.setProperty("keyboardSoundsFile", keyboardSoundsFile);
+      props.setProperty("keyboardSoundsEveryKey", String.valueOf(keyboardSoundsEveryKey));
+      props.setProperty("keyboardSoundsVolume", String.valueOf(keyboardSoundsVolume));
       props.setProperty("potWarnSoundFile", potWarnSoundFile);
       props.setProperty("zoomSmoothAnimation", String.valueOf(zoomSmoothAnimation));
       props.setProperty("zoomAnimationSpeed", String.valueOf(zoomAnimationSpeed));
       FeatureModules.save(props);
+      com.voidcyan.client.more.MoreModules.save(props);
       props.setProperty("editGuiKey", String.valueOf(editGuiKey));
-      props.setProperty("isTargetHudEnabled", String.valueOf(isTargetHudEnabled));
       props.setProperty("targetHudX", String.valueOf(targetHudX));
       props.setProperty("targetHudY", String.valueOf(targetHudY));
       props.setProperty("targetHudScale", String.valueOf(targetHudScale));
@@ -2685,7 +3380,6 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("targetHudMmoArmorY", String.valueOf(targetHudMmoArmorY));
       props.setProperty("targetHudMmoArmorScale", String.valueOf(targetHudMmoArmorScale));
       props.setProperty("targetHudResetKeybind", String.valueOf(targetHudResetKeybind));
-      props.setProperty("isStatsHudEnabled", String.valueOf(isStatsHudEnabled));
       props.setProperty("statsHudX", String.valueOf(statsHudX));
       props.setProperty("statsHudY", String.valueOf(statsHudY));
       props.setProperty("statsHudScale", String.valueOf(statsHudScale));
@@ -2742,8 +3436,20 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("blockIndicatorY", String.valueOf(blockIndicatorY));
       props.setProperty("blockIndicatorScale", String.valueOf(blockIndicatorScale));
       BlockIndicatorManager.save(props);
+      com.voidcyan.client.module.ChatPlus.save(props);
+      com.voidcyan.client.module.SuppliesHud.save(props);
+      com.voidcyan.client.module.ElytraHud.save(props);
+      com.voidcyan.client.module.PopTags.save(props);
+      com.voidcyan.client.module.ShieldTimer.save(props);
+      com.voidcyan.client.module.KillFeed.save(props);
+      com.voidcyan.client.module.KillStreak.save(props);
+      com.voidcyan.client.module.LightLevelOverlay.save(props);
+      com.voidcyan.client.module.SessionRecap.save(props);
       props.setProperty("isCustomCrosshairEnabled", String.valueOf(isCustomCrosshairEnabled));
       props.setProperty("crosshairStyle", String.valueOf(crosshairStyle));
+      props.setProperty("crosshairPixels", crosshairPixels == null ? "" : crosshairPixels);
+      props.setProperty("crosshairElytra", String.valueOf(crosshairElytra));
+      com.voidcyan.client.module.CrosshairTargets.save(props);
       props.setProperty("crosshairRed", String.valueOf(crosshairRed));
       props.setProperty("crosshairGreen", String.valueOf(crosshairGreen));
       props.setProperty("crosshairBlue", String.valueOf(crosshairBlue));
@@ -2766,6 +3472,17 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("lastDeathTime", String.valueOf(lastDeathTime));
       props.setProperty("hasDeathInfo", String.valueOf(hasDeathInfo));
       props.setProperty("isWaypointsEnabled", String.valueOf(isWaypointsEnabled));
+      props.setProperty("waypointBeams", String.valueOf(waypointBeams));
+      props.setProperty("waypointHighlight", String.valueOf(waypointHighlight));
+      props.setProperty("waypointAnimate", String.valueOf(waypointAnimate));
+      props.setProperty("waypointMarkers", String.valueOf(waypointMarkers));
+      props.setProperty("waypointArrows", String.valueOf(waypointArrows));
+      props.setProperty("waypointNames", String.valueOf(waypointNames));
+      props.setProperty("waypointCoordsOnLook", String.valueOf(waypointCoordsOnLook));
+      props.setProperty("waypointOnlyLook", String.valueOf(waypointOnlyLook));
+      props.setProperty("waypointMarkerScale", String.valueOf(waypointMarkerScale));
+      props.setProperty("waypointBeamWidth", String.valueOf(waypointBeamWidth));
+      props.setProperty("waypointMaxDistance", String.valueOf(waypointMaxDistance));
       props.setProperty("isTpsDisplayEnabled", String.valueOf(isTpsDisplayEnabled));
       props.setProperty("tpsDisplayX", String.valueOf(tpsDisplayX));
       props.setProperty("tpsDisplayY", String.valueOf(tpsDisplayY));
@@ -2792,18 +3509,12 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("watermarkAnimatedColor", String.valueOf(watermarkAnimatedColor));
       props.setProperty("watermarkUseThemeColor", String.valueOf(watermarkUseThemeColor));
       props.setProperty("watermarkCustomColor", String.valueOf(watermarkCustomColor));
-      props.setProperty("isMapTransformationEnabled", String.valueOf(isMapTransformationEnabled));
-      props.setProperty("isMapHoverPreviewEnabled", String.valueOf(isMapHoverPreviewEnabled));
+      props.setProperty("watermarkCorner", String.valueOf(watermarkCorner));
+      props.setProperty("menuLogoCorner", String.valueOf(menuLogoCorner));
       props.setProperty("isKeybindsDisplayEnabled", String.valueOf(isKeybindsDisplayEnabled));
       props.setProperty("keybindsHudX", String.valueOf(keybindsHudX));
       props.setProperty("keybindsHudY", String.valueOf(keybindsHudY));
       props.setProperty("keybindsHudScale", String.valueOf(keybindsHudScale));
-      props.setProperty("isArrayListEnabled", String.valueOf(isArrayListEnabled));
-      props.setProperty("arrayListX", String.valueOf(arrayListX));
-      props.setProperty("arrayListY", String.valueOf(arrayListY));
-      props.setProperty("arrayListScale", String.valueOf(arrayListScale));
-      props.setProperty("arrayListSortMode", String.valueOf(arrayListSortMode));
-      props.setProperty("arrayListBackground", String.valueOf(arrayListBackground));
       props.setProperty("isFpsGraphEnabled", String.valueOf(isFpsGraphEnabled));
       props.setProperty("fpsGraphX", String.valueOf(fpsGraphX));
       props.setProperty("fpsGraphY", String.valueOf(fpsGraphY));
@@ -2822,7 +3533,6 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("totemTraceShowArmor", String.valueOf(totemTraceShowArmor));
       props.setProperty("totemTraceDetectSelf", String.valueOf(totemTraceDetectSelf));
       props.setProperty("totemTraceDetectOthers", String.valueOf(totemTraceDetectOthers));
-      props.setProperty("totemPopHealthThreshold", String.valueOf(totemPopHealthThreshold));
       props.setProperty("isPlayerTrailEnabled", String.valueOf(isPlayerTrailEnabled));
       props.setProperty("playerTrailShowSelf", String.valueOf(playerTrailShowSelf));
       props.setProperty("playerTrailShowOthers", String.valueOf(playerTrailShowOthers));
@@ -2832,6 +3542,10 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("playerTrailColorB", String.valueOf(playerTrailColorB));
       props.setProperty("playerTrailDuration", String.valueOf(playerTrailDuration));
       props.setProperty("playerTrailAnchor", String.valueOf(playerTrailAnchor));
+      props.setProperty("playerTrailStyle", String.valueOf(playerTrailStyle));
+      props.setProperty("playerTrailHideTeleports", String.valueOf(playerTrailHideTeleports));
+      props.setProperty("playerTrailTeleportDistance", String.valueOf(playerTrailTeleportDistance));
+      props.setProperty("playerTrailClearOnTeleport", String.valueOf(playerTrailClearOnTeleport));
       StopwatchManager.save(props);
       props.setProperty("isTntTimerEnabled", String.valueOf(isTntTimerEnabled));
       props.setProperty("tntTimerMaxDistance", String.valueOf(TntTimerRenderer.maxDistance));
@@ -2846,7 +3560,25 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("chinaHatBlue", String.valueOf(chinaHatBlue));
       props.setProperty("chinaHatFilled", String.valueOf(chinaHatFilled));
       props.setProperty("chinaHatSize", String.valueOf(chinaHatSize));
+      props.setProperty("chinaHatStyle", String.valueOf(chinaHatStyle));
+      props.setProperty("chinaHatThemeColor", String.valueOf(chinaHatThemeColor));
+      props.setProperty("chinaHatColor2", String.valueOf(chinaHatColor2));
+      props.setProperty("chinaHatTransparency", String.valueOf(chinaHatTransparency));
+      props.setProperty("chinaHatHeight", String.valueOf(chinaHatHeight));
+      props.setProperty("chinaHatSpin", String.valueOf(chinaHatSpin));
+      props.setProperty("chinaHatRim", String.valueOf(chinaHatRim));
+      props.setProperty("chinaHatFullBright", String.valueOf(chinaHatFullBright));
+      props.setProperty("chinaHatShowOn", String.valueOf(chinaHatShowOn));
+      props.setProperty("is3dUiEnabled", String.valueOf(is3dUiEnabled));
+      props.setProperty("threeDUiAngle", String.valueOf(threeDUiAngle));
+      props.setProperty("threeDUiDepth", String.valueOf(threeDUiDepth));
+      props.setProperty("threeDUiFollowMouse", String.valueOf(threeDUiFollowMouse));
+      props.setProperty("threeDUiAnimate", String.valueOf(threeDUiAnimate));
+      props.setProperty("threeDUiStyle", String.valueOf(threeDUiStyle));
+      props.setProperty("threeDUiThirdPerson", String.valueOf(threeDUiThirdPerson));
+      props.setProperty("threeDUiFacing", String.valueOf(threeDUiFacing));
       props.setProperty("isPlayerEffectEnabled", String.valueOf(isPlayerEffectEnabled));
+      com.voidcyan.client.module.HudAnim.save(props);
       props.setProperty("playerEffectRed", String.valueOf(playerEffectRed));
       props.setProperty("playerEffectGreen", String.valueOf(playerEffectGreen));
       props.setProperty("playerEffectBlue", String.valueOf(playerEffectBlue));
@@ -2859,6 +3591,32 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("playerEffectGround", String.valueOf(playerEffectGround));
       props.setProperty("jumpEffectEnabled", String.valueOf(jumpEffectEnabled));
       props.setProperty("jumpEffectStyle", String.valueOf(jumpEffectStyle));
+      com.voidcyan.client.cosmetic.Cosmetics.save(props);
+      com.voidcyan.client.module.IslandHud.save(props);
+      com.voidcyan.client.module.FlowerField.save(props);
+      com.voidcyan.client.module.CustomSky.save(props);
+      com.voidcyan.client.module.Drugs.save(props);
+      com.voidcyan.client.util.ClickSounds.save(props);
+      com.voidcyan.client.cosmetic.CosmeticSync.save(props);
+      com.voidcyan.client.module.Minimap.save(props);
+      com.voidcyan.client.module.NowPlaying.save(props);
+      com.voidcyan.client.module.PlayerShaderFill.save(props);
+      com.voidcyan.client.module.WorldMap.save(props);
+      props.setProperty("chessInvites", String.valueOf(com.voidcyan.client.chess.ChessNet.acceptInvites));
+      props.setProperty("chessFriendsOnly", String.valueOf(com.voidcyan.client.chess.ChessNet.friendsOnly));
+      props.setProperty("chessAutoSave", String.valueOf(com.voidcyan.client.chess.ChessArchive.autoSave));
+      props.setProperty("beeDashBest", String.valueOf(com.voidcyan.client.screen.BeeDashScreen.best));
+      com.voidcyan.client.screen.PerGuiStyles.save(props);
+      com.voidcyan.client.screen.SettingsStyle.save(props);
+      com.voidcyan.client.screen.CardsLook.save(props);
+      com.voidcyan.client.screen.StandardLook.save(props);
+      com.voidcyan.client.screen.OrbitLook.save(props);
+      com.voidcyan.client.screen.GuiLook.save(props);
+      com.voidcyan.client.module.VisualTweaks.save(props);
+      props.setProperty("foldedSections", com.voidcyan.client.screen.BaseSettingsScreen.foldedString());
+      com.voidcyan.client.util.ClientFonts.save(props);
+      com.voidcyan.client.screen.GuiParts.save(props);
+      com.voidcyan.client.module.KillEffects.save(props);
       props.setProperty("jumpEffectUseTheme", String.valueOf(jumpEffectUseTheme));
       props.setProperty("jumpEffectRed", String.valueOf(jumpEffectRed));
       props.setProperty("jumpEffectGreen", String.valueOf(jumpEffectGreen));
@@ -2869,6 +3627,7 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("hitParticleStyle", String.valueOf(hitParticleStyle));
       props.setProperty("hitParticleCount", String.valueOf(hitParticleCount));
       props.setProperty("hitParticleSize", String.valueOf(hitParticleSize));
+      props.setProperty("hitParticleShardColor", String.valueOf(hitParticleShardColor));
       props.setProperty("isInvHighlightEnabled", String.valueOf(isInvHighlightEnabled));
       props.setProperty("invHighlightItems", invHighlightItems != null ? invHighlightItems : "minecraft:totem_of_undying");
       props.setProperty("invHighlightRed", String.valueOf(invHighlightRed));
@@ -2884,8 +3643,6 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("mouseStrokesSymbolGreen", String.valueOf(mouseStrokesSymbolGreen));
       props.setProperty("mouseStrokesSymbolBlue", String.valueOf(mouseStrokesSymbolBlue));
       props.setProperty("mouseStrokesBoxRed", String.valueOf(mouseStrokesBoxRed));
-      props.setProperty("mouseStrokesBoxGreen", String.valueOf(mouseStrokesBoxGreen));
-      props.setProperty("mouseStrokesBoxBlue", String.valueOf(mouseStrokesBoxBlue));
       props.setProperty("isTransparentShieldEnabled", String.valueOf(isTransparentShieldEnabled));
       props.setProperty("transparentShieldOpacity", String.valueOf(transparentShieldOpacity));
       props.setProperty("isLogoutSpotsEnabled", String.valueOf(isLogoutSpotsEnabled));
@@ -2895,6 +3652,10 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("logoutSpotsCreateWaypoints", String.valueOf(logoutSpotsCreateWaypoints));
       props.setProperty("logoutSpotsSaveRotation", String.valueOf(logoutSpotsSaveRotation));
       props.setProperty("logoutSpotsSaveHeldItem", String.valueOf(logoutSpotsSaveHeldItem));
+      props.setProperty("logoutSpotsSound", String.valueOf(logoutSpotsSound));
+      props.setProperty("logoutSpotsRemoveOnRejoin", String.valueOf(logoutSpotsRemoveOnRejoin));
+      props.setProperty("logoutSpotsThroughWalls", String.valueOf(logoutSpotsThroughWalls));
+      props.setProperty("logoutSpotsExpireMinutes", String.valueOf(logoutSpotsExpireMinutes));
       props.setProperty("primaryColorR", String.valueOf(primaryColorR));
       props.setProperty("primaryColorG", String.valueOf(primaryColorG));
       props.setProperty("primaryColorB", String.valueOf(primaryColorB));
@@ -2906,7 +3667,6 @@ public class VoidCyanClient implements ClientModInitializer {
       props.setProperty("rgbSpeed", String.valueOf(rgbSpeed));
       props.setProperty("hudFpsLimit", String.valueOf(hudFpsLimit));
       props.setProperty("friendGreenNameTagsEnabled", String.valueOf(isFriendGreenNameTagsEnabled));
-      props.setProperty("hideInvisNametags", String.valueOf(hideInvisNametags));
       props.setProperty("safeModeEnabled", String.valueOf(safeModeEnabled));
       props.setProperty("nameTagItemsEnabled", String.valueOf(isNameTagItemsEnabled));
       props.setProperty("nameTagItemsDisplayMode", String.valueOf(nameTagItemsDisplayMode));
@@ -2944,16 +3704,30 @@ public class VoidCyanClient implements ClientModInitializer {
    private static final Pattern CHAT_SENDER_PATTERN = Pattern.compile("^<([A-Za-z0-9_]{1,16})>");
 
    public static String extractChatSender(String plain) {
+      plain = com.voidcyan.client.module.ChatPlus.stripStamp(plain);
       Matcher m = CHAT_SENDER_PATTERN.matcher(plain);
       if (m.find()) return m.group(1);
       MinecraftClient client = MinecraftClient.getInstance();
       if (client.world == null) return null;
       for (PlayerEntity p : client.world.getPlayers()) {
-         String n = p.getName().getString();
-         int i = plain.indexOf(n);
-         if (i >= 0 && i < 40) {
+         // Real profile name first, then the displayed name (NameProtect can change getName())
+         for (String n : new String[]{p.getGameProfile().name(), p.getName().getString()}) {
+            int i = plain.indexOf(n);
+            if (n.isEmpty() || i < 0 || i >= 40) continue;
             String rest = plain.substring(i + n.length()).stripLeading();
-            if (rest.startsWith(":") || rest.startsWith("»") || rest.startsWith(">")) return n;
+            if (rest.startsWith(":") || rest.startsWith("»") || rest.startsWith(">") || rest.startsWith("→") || rest.startsWith("|")) return n;
+         }
+      }
+
+      // Players too far away to be loaded are still in the tab list
+      if (client.getNetworkHandler() != null) {
+         for (net.minecraft.client.network.PlayerListEntry e : client.getNetworkHandler().getPlayerList()) {
+            String n = e.getProfile().name();
+            if (n == null || n.isEmpty()) continue;
+            int i = plain.indexOf(n);
+            if (i < 0 || i >= 40) continue;
+            String rest = plain.substring(i + n.length()).stripLeading();
+            if (rest.startsWith(":") || rest.startsWith("»") || rest.startsWith(">") || rest.startsWith("→") || rest.startsWith("|")) return n;
          }
       }
 
@@ -2962,11 +3736,17 @@ public class VoidCyanClient implements ClientModInitializer {
 
    public static String chatBody(String plain, String sender) {
       String rest = plain.substring(plain.indexOf(sender) + sender.length()).stripLeading();
-      return rest.replaceFirst("^[:»>]\s*", "");
+      return rest.replaceFirst("^[:»>→|]\s*", "");
    }
 
    public static String peerNickFor(String name) {
-      if (!isPeerNickEnabled || name == null || peerNicknames.isEmpty()) return null;
+      if (!isPeerNickEnabled || name == null) return null;
+      if (peerNickMode == 1) {
+         MinecraftClient mc = MinecraftClient.getInstance();
+         if (peerNickEveryone.isBlank() || mc.player != null && mc.player.getGameProfile().name().equalsIgnoreCase(name)) return null;
+         return peerNickEveryone.trim();
+      }
+      if (peerNicknames.isEmpty()) return null;
       for (String pair : peerNicknames.split(",")) {
          int i = pair.indexOf('=');
          if (i > 0 && pair.substring(0, i).trim().equalsIgnoreCase(name)) {
@@ -2978,13 +3758,80 @@ public class VoidCyanClient implements ClientModInitializer {
       return null;
    }
 
+   /**
+    * Chat Range Filter: true if the player who sent a message is within the range. Your own messages always show; a
+    * player who isn't loaded around you is farther than any range (but a name that isn't a player at all, like a
+    * server announcement, still shows).
+    */
+   private static final java.util.Map<Text, Text> PEER_NICK_CACHE = new java.util.HashMap<>();
+   private static int peerNickCacheVersion;
+
+   /** Changes whenever the nicks would come out differently (settings, or who's online for Everyone). */
+   public static int peerNickVersion() {
+      MinecraftClient mc = MinecraftClient.getInstance();
+      int online = peerNickMode == 1 && mc.getNetworkHandler() != null ? mc.getNetworkHandler().getPlayerList().size() : 0;
+      return java.util.Objects.hash(isPeerNickEnabled, peerNickMode, peerNicknames, peerNickEveryone, online);
+   }
+
+   /** Any text with player names in it (floating name tags, armor stand names) with the Peer Nicks swapped in; cached. */
+   public static Text peerNickText(Text text) {
+      if (!isPeerNickEnabled || text == null) return text;
+      int v = peerNickVersion();
+      if (v != peerNickCacheVersion || PEER_NICK_CACHE.size() > 512) {
+         PEER_NICK_CACHE.clear();
+         peerNickCacheVersion = v;
+      }
+      Text done = PEER_NICK_CACHE.get(text);
+      if (done != null) return done;
+      // Any case, and with old § color codes between the letters
+      String plain = text.getString();
+      if (plain.indexOf('§') >= 0) plain = plain.replaceAll("§.", "");
+      plain = plain.toLowerCase(java.util.Locale.ROOT);
+      Text out = text;
+      for (String[] pair : peerNickPairs()) {
+         if (plain.contains(pair[0].toLowerCase(java.util.Locale.ROOT))) out = com.voidcyan.client.util.NameReplacer.replaceName(out, pair[0], pair[1]);
+      }
+      PEER_NICK_CACHE.put(text, out);
+      return out;
+   }
+
+   /** Peer Nick name/nick pairs for chat: the list, or (Everyone) every other player online. Longest names first. */
+   public static java.util.List<String[]> peerNickPairs() {
+      java.util.List<String[]> out = new java.util.ArrayList<>();
+      if (!isPeerNickEnabled) return out;
+      if (peerNickMode == 1) {
+         MinecraftClient mc = MinecraftClient.getInstance();
+         if (peerNickEveryone.isBlank() || mc.getNetworkHandler() == null) return out;
+         String self = mc.player != null ? mc.player.getGameProfile().name() : "";
+         for (net.minecraft.client.network.PlayerListEntry e : mc.getNetworkHandler().getPlayerList()) {
+            String n = e.getProfile().name();
+            // Real player names only: custom tab layouts add made-up entries (blank rows, headers) with odd names
+            if (n != null && n.matches("[A-Za-z0-9_]{3,16}") && !n.equalsIgnoreCase(self)) out.add(new String[]{n, peerNickEveryone.trim()});
+         }
+      } else {
+         for (String pair : peerNicknames.split(",")) {
+            int i = pair.indexOf('=');
+            if (i > 0 && i < pair.length() - 1) out.add(new String[]{pair.substring(0, i).trim(), pair.substring(i + 1).trim()});
+         }
+      }
+      out.sort((a, b) -> b[0].length() - a[0].length());
+      return out;
+   }
+
    public static boolean isSenderInRange(String name) {
       MinecraftClient client = MinecraftClient.getInstance();
-      if (client.player == null || client.world == null) return true;
+      if (client.player == null || client.world == null || name == null) return true;
+      if (name.equalsIgnoreCase(client.player.getGameProfile().name()) || name.equals(client.player.getName().getString())) return true;
+      double r = chatRangeFilterDistance;
       for (PlayerEntity p : client.world.getPlayers()) {
-         if (p.getName().getString().equals(name)) {
-            double r = chatRangeFilterDistance;
+         if (p.getGameProfile().name().equalsIgnoreCase(name) || p.getName().getString().equals(name)) {
             return p.squaredDistanceTo(client.player) <= r * r;
+         }
+      }
+
+      if (client.getNetworkHandler() != null) {
+         for (net.minecraft.client.network.PlayerListEntry e : client.getNetworkHandler().getPlayerList()) {
+            if (name.equalsIgnoreCase(e.getProfile().name())) return false;
          }
       }
 
@@ -3026,16 +3873,229 @@ public class VoidCyanClient implements ClientModInitializer {
          CritEffectsManager.onAttack(player, world, entity);
          com.voidcyan.client.module.HitParticleManager.onAttack(player, world, entity);
          FeatureModules.onAttack(player, world, entity);
+         if (player == MinecraftClient.getInstance().player) com.voidcyan.client.more.MoreModules.onAttack(entity);
          return net.minecraft.util.ActionResult.PASS;
       });
       FeatureModules.initEvents();
+      com.voidcyan.client.module.ActionDelay.init();
+      com.voidcyan.client.module.SessionRecap.init();
+      com.voidcyan.client.module.PersistentChunks.init();
+      com.voidcyan.client.module.RobbedCheck.init();
+      ClientTickEvents.END_CLIENT_TICK.register(com.voidcyan.client.module.ChatPeek::tick);
+      ClientTickEvents.END_CLIENT_TICK.register(com.voidcyan.client.module.ThreeDUi::tick);
+      ClientTickEvents.END_CLIENT_TICK.register(com.voidcyan.client.module.FakePlayers::tick);
+      ClientTickEvents.END_CLIENT_TICK.register(com.voidcyan.client.cosmetic.Emotes::tick);
       ClientTickEvents.END_CLIENT_TICK.register(client -> FeatureModules.tick(client));
+      ClientTickEvents.END_CLIENT_TICK.register(com.voidcyan.client.more.MoreModules::tick);
+      ClientTickEvents.END_CLIENT_TICK.register(com.voidcyan.client.module.ShieldTweaks::tick);
+      ClientTickEvents.END_CLIENT_TICK.register(com.voidcyan.client.module.DeathInfoManager::tick);
+      // World map: records explored chunks per server and dimension, opened with its key (M)
+      com.voidcyan.client.module.WorldMap.init();
+      com.voidcyan.client.module.NowPlaying.init();
       WorldRenderEvents.BEFORE_BLOCK_OUTLINE.register((ctx, outline) -> !FeatureWorld.overlayActive());
+      // World Environment draws after the translucent terrain: drawn before it, the soft edges of pieces over water
+      // would hide the water behind them and show the sand under it.
+      WorldRenderEvents.END_MAIN.register(com.voidcyan.client.module.WorldEnvironment::render);
       WorldRenderEvents.END_MAIN.register(ctx -> MotionBlurRenderer.capture());
+      WorldRenderEvents.START_MAIN.register(ctx -> com.voidcyan.client.module.PlayerShaderFill.setInWorld(true));
+      WorldRenderEvents.END_MAIN.register(ctx -> com.voidcyan.client.module.PlayerShaderFill.setInWorld(false));
       FriendManager.init();
       LogoutSpotsManager.init();
       NoteManager.loadNotes();
       StreakManager.init();
+      com.voidcyan.client.module.KillTracker.init();
+      com.voidcyan.client.module.KillFeed.init();
+      ClientTickEvents.END_CLIENT_TICK.register(client -> com.voidcyan.client.module.KillTracker.tick());
+      ClientTickEvents.END_CLIENT_TICK.register(client -> com.voidcyan.client.cosmetic.DemonAura.tick());
+      ClientTickEvents.END_CLIENT_TICK.register(client -> com.voidcyan.client.cosmetic.Transform.tick());
+      ClientTickEvents.END_CLIENT_TICK.register(client -> com.voidcyan.client.cosmetic.CosmeticSync.tick());
+      ClientTickEvents.END_CLIENT_TICK.register(client -> com.voidcyan.client.cosmetic.CosmeticRelay.tick());
+      ClientTickEvents.END_CLIENT_TICK.register(FriendManager::tick);
+      ClientTickEvents.END_CLIENT_TICK.register(client -> com.voidcyan.client.module.Drugs.tick());
+      // Dev-only screenshot test of the settings screens (needs a voidcyan-uitest file in the game folder)
+      com.voidcyan.client.screen.UiShotTest.init();
+      // Dev-only FPS benchmark (needs a voidcyan-perftest file in the game folder)
+      com.voidcyan.client.screen.PerfTest.init();
+      // Built-in FPS benchmark (Optimize tab, /benchmark)
+      com.voidcyan.client.module.Benchmark.init();
+      // Chess over the relay: /chess opens the board, /chess <name> challenges someone
+      com.voidcyan.client.chess.ChessNet.init();
+      ClientTickEvents.END_CLIENT_TICK.register(client -> com.voidcyan.client.chess.ChessNet.tick());
+      net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> {
+         var lit = (java.util.function.Function<String, com.mojang.brigadier.builder.LiteralArgumentBuilder<net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource>>)
+            net.fabricmc.fabric.api.client.command.v2.ClientCommandManager::literal;
+         var word = com.mojang.brigadier.arguments.StringArgumentType.word();
+         Runnable open = () -> MinecraftClient.getInstance().send(() -> MinecraftClient.getInstance().setScreen(new com.voidcyan.client.screen.ChessScreen(null)));
+         // [+ Add] on a waypoint shared in chat runs this
+         dispatcher.register(lit.apply("vcwaypoint").then(lit.apply("add").then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager
+            .argument("waypoint", com.mojang.brigadier.arguments.StringArgumentType.greedyString()).executes(ctx -> {
+               ctx.getSource().sendFeedback(com.voidcyan.client.module.WaypointShare.add(com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "waypoint")));
+               return 1;
+            }))));
+         // /vcfriend: friend requests and messages ([Accept] on a request in chat runs these). Not /friend, so a
+         // server's own /friend command keeps working.
+         {
+            var arg = (java.util.function.Function<String, com.mojang.brigadier.builder.RequiredArgumentBuilder<net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource, String>>)
+               n -> net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument(n, word);
+            java.util.function.BiFunction<String, java.util.function.Function<String, String>, com.mojang.brigadier.builder.LiteralArgumentBuilder<net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource>> named =
+               (sub, run) -> lit.apply(sub).then(arg.apply("name").executes(ctx -> {
+                  String n = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name");
+                  MinecraftClient.getInstance().send(() -> {
+                     String out = run.apply(n);
+                     if (out != null) ctx.getSource().sendFeedback(net.minecraft.text.Text.literal("[Friends] " + out));
+                  });
+                  return 1;
+               }));
+            Runnable openFriends = () -> MinecraftClient.getInstance().send(() -> {
+               com.voidcyan.client.screen.ClickGuiScreen.startTab = 4;
+               MinecraftClient.getInstance().setScreen(new com.voidcyan.client.screen.ClickGuiScreen(null));
+            });
+            dispatcher.register(lit.apply("vcfriend")
+               .executes(ctx -> {
+                  openFriends.run();
+                  return 1;
+               })
+               .then(named.apply("add", FriendManager::request))
+               .then(named.apply("accept", n -> {
+                  if (FriendManager.incomingFrom(n) == null) return "No friend request from " + n;
+                  FriendManager.accept(n);
+                  return null;
+               }))
+               .then(named.apply("decline", n -> {
+                  if (FriendManager.incomingFrom(n) == null) return "No friend request from " + n;
+                  FriendManager.decline(n);
+                  return "Declined " + n + "'s request";
+               }))
+               .then(named.apply("remove", n -> {
+                  if (!FriendManager.isFriend(n)) return n + " isn't your friend";
+                  FriendManager.remove(n);
+                  return "Removed " + n;
+               }))
+               .then(lit.apply("msg").then(arg.apply("name").then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager
+                  .argument("text", com.mojang.brigadier.arguments.StringArgumentType.greedyString()).executes(ctx -> {
+                     String n = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name");
+                     String t = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "text");
+                     MinecraftClient.getInstance().send(() -> {
+                        String real = FriendManager.friendName(n);
+                        String err = FriendManager.message(real != null ? real : n, t);
+                        ctx.getSource().sendFeedback(err != null ? net.minecraft.text.Text.literal("[Friends] " + err)
+                           : net.minecraft.text.Text.literal("✉ To " + (real != null ? real : n) + ": ").formatted(net.minecraft.util.Formatting.AQUA)
+                              .append(net.minecraft.text.Text.literal(t).formatted(net.minecraft.util.Formatting.GRAY)));
+                     });
+                     return 1;
+                  }))))
+               .then(lit.apply("list").executes(ctx -> {
+                  MinecraftClient.getInstance().send(() -> {
+                     StringBuilder b = new StringBuilder("[Friends] " + FriendManager.onlineCount() + "/" + FriendManager.friends.size() + " online: ");
+                     for (int i = 0; i < FriendManager.friends.size(); i++) {
+                        String f = FriendManager.friends.get(i);
+                        b.append(i == 0 ? "" : ", ").append(f).append(switch (FriendManager.status(f)) {
+                           case IN_SERVER -> " (here)";
+                           case ONLINE -> " (online)";
+                           case OFFLINE -> "";
+                        });
+                     }
+                     ctx.getSource().sendFeedback(net.minecraft.text.Text.literal(b.toString()));
+                  });
+                  return 1;
+               })));
+         }
+         // /fakeplayer (or /fake player): client-side dummies to test cosmetics, indicators, hit effects on
+         java.util.function.UnaryOperator<com.mojang.brigadier.builder.LiteralArgumentBuilder<net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource>> fake = b -> {
+            java.util.function.BiFunction<String, java.util.function.Supplier<net.minecraft.text.Text>, com.mojang.brigadier.builder.LiteralArgumentBuilder<net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource>> sub =
+               (name, run) -> lit.apply(name).executes(ctx -> {
+                  ctx.getSource().sendFeedback(run.get());
+                  return 1;
+               });
+            return b.executes(ctx -> {
+                  ctx.getSource().sendFeedback(com.voidcyan.client.module.FakePlayers.spawn(null));
+                  return 1;
+               })
+               .then(sub.apply("spawn", () -> com.voidcyan.client.module.FakePlayers.spawn(null))
+                  .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument("name", word).executes(ctx -> {
+                     ctx.getSource().sendFeedback(com.voidcyan.client.module.FakePlayers.spawn(com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name")));
+                     return 1;
+                  })))
+               .then(sub.apply("remove", com.voidcyan.client.module.FakePlayers::remove))
+               .then(sub.apply("clear", com.voidcyan.client.module.FakePlayers::clear))
+               .then(sub.apply("move", com.voidcyan.client.module.FakePlayers::toggleMove))
+               .then(sub.apply("sneak", com.voidcyan.client.module.FakePlayers::toggleSneak))
+               .then(sub.apply("gear", com.voidcyan.client.module.FakePlayers::copyGear))
+               .then(sub.apply("skin", com.voidcyan.client.module.FakePlayers::toggleSkin))
+               .then(sub.apply("cosmetics", com.voidcyan.client.module.FakePlayers::toggleCosmetics))
+               .then(sub.apply("help", com.voidcyan.client.module.FakePlayers::help));
+         };
+         dispatcher.register(fake.apply(lit.apply("fakeplayer")));
+         dispatcher.register(lit.apply("fake").then(fake.apply(lit.apply("player"))));
+         // /emote opens the emote menu, /emote <number or name> plays one, /emote stop ends it
+         dispatcher.register(lit.apply("emote")
+            .executes(ctx -> {
+               MinecraftClient.getInstance().send(() -> MinecraftClient.getInstance().setScreen(new com.voidcyan.client.screen.EmoteScreen()));
+               return 1;
+            })
+            .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument("name", com.mojang.brigadier.arguments.StringArgumentType.greedyString()).executes(ctx -> {
+               String err = com.voidcyan.client.cosmetic.Emotes.playByName(com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name"));
+               if (err != null) ctx.getSource().sendFeedback(net.minecraft.text.Text.literal("[Emote] " + err));
+               return 1;
+            })));
+         // /benchmark runs the FPS benchmark, /benchmark results shows past runs
+         dispatcher.register(lit.apply("benchmark")
+            .executes(ctx -> {
+               MinecraftClient.getInstance().send(() -> {
+                  String err = com.voidcyan.client.module.Benchmark.start();
+                  if (err != null) ctx.getSource().sendFeedback(net.minecraft.text.Text.literal("[Benchmark] " + err));
+                  else System.out.println("[Benchmark] Starting: leaving for the test world, " + com.voidcyan.client.module.Benchmark.SCENES.length + " scenes");
+               });
+               return 1;
+            })
+            .then(lit.apply("results").executes(ctx -> {
+               MinecraftClient.getInstance().send(() -> MinecraftClient.getInstance().setScreen(new com.voidcyan.client.screen.BenchmarkScreen(null)));
+               return 1;
+            })));
+         dispatcher.register(lit.apply("beedash").executes(ctx -> {
+            MinecraftClient.getInstance().send(() -> MinecraftClient.getInstance().setScreen(new com.voidcyan.client.screen.BeeDashScreen(null)));
+            return 1;
+         }));
+         dispatcher.register(lit.apply("chess")
+            .executes(ctx -> {
+               open.run();
+               return 1;
+            })
+            .then(lit.apply("accept").then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument("name", word).executes(ctx -> {
+               var inv = com.voidcyan.client.chess.ChessNet.findInvite(com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name"));
+               if (inv != null) com.voidcyan.client.chess.ChessNet.accept(inv);
+               else ctx.getSource().sendFeedback(net.minecraft.text.Text.literal("No chess challenge from that player (it may have expired)"));
+               open.run();
+               return 1;
+            })))
+            .then(lit.apply("decline").then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument("name", word).executes(ctx -> {
+               var inv = com.voidcyan.client.chess.ChessNet.findInvite(com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name"));
+               if (inv != null) com.voidcyan.client.chess.ChessNet.decline(inv);
+               return 1;
+            })))
+            .then(lit.apply("local").executes(ctx -> {
+               com.voidcyan.client.chess.ChessNet.startLocal(0);
+               open.run();
+               return 1;
+            }))
+            .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument("name", word).executes(ctx -> {
+               com.voidcyan.client.chess.ChessNet.invite(com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name"), 0, 3);
+               ctx.getSource().sendFeedback(net.minecraft.text.Text.literal(com.voidcyan.client.chess.ChessNet.status));
+               open.run();
+               return 1;
+            })));
+      });
+      // Hats, horns, halo, tail and wings ride on the player model (third person, the wardrobe stage, other VoidCyan players)
+      net.fabricmc.fabric.api.client.rendering.v1.LivingEntityFeatureRendererRegistrationCallback.EVENT.register((type, renderer, helper, ctx) -> {
+         if (renderer instanceof net.minecraft.client.render.entity.PlayerEntityRenderer<?> pr) {
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            net.minecraft.client.render.entity.feature.FeatureRendererContext<net.minecraft.client.render.entity.state.PlayerEntityRenderState, net.minecraft.client.render.entity.model.PlayerEntityModel> fc = (net.minecraft.client.render.entity.feature.FeatureRendererContext)pr;
+            helper.register(new com.voidcyan.client.cosmetic.CosmeticFeatureRenderer(fc));
+            helper.register(new ChinaHatRenderer(fc));
+            helper.register(new com.voidcyan.client.module.PlayerShaderFill.Feature(fc));
+         }
+      });
+      ClientTickEvents.END_CLIENT_TICK.register(client -> OptimizeManager.tick());
       ClientLifecycleEvents.CLIENT_STARTED.register((ClientStarted)client -> {
          updateMainBackground();
          if (isCustomF3Enabled) {
@@ -3070,17 +4130,24 @@ public class VoidCyanClient implements ClientModInitializer {
       });
       ClientPlayConnectionEvents.DISCONNECT.register((Disconnect)(handler, client) -> {
          WaypointManager.onServerDisconnect();
+         OptimizeManager.onLeaveWorld();
          StreakManager.onSessionEnd();
          TargetHudRenderer.resetItemTracker();
          entityHealthMap.clear();
       });
       ClientLifecycleEvents.CLIENT_STOPPING.register((ClientStopping)client -> {
+         com.voidcyan.client.cosmetic.CosmeticRelay.shutdown();
          WaypointManager.saveWaypoints();
          NoteManager.saveNotes();
          StreakManager.onSessionEnd();
          saveConfig();
       });
       WorldRenderEvents.AFTER_ENTITIES.register((AfterEntities)context -> {
+         com.voidcyan.client.module.CustomSky.render(context);
+         com.voidcyan.client.module.NowPlaying.renderSky(context);
+         com.voidcyan.client.module.Drugs.render(context);
+         com.voidcyan.client.module.KillEffects.render(context);
+         com.voidcyan.client.module.FlowerField.render(context);
          if (isDamageHeartsEnabled) {
             HeartRenderer.renderAll3D(context);
          }
@@ -3106,9 +4173,14 @@ public class VoidCyanClient implements ClientModInitializer {
          if (CritEffectsManager.enabled) {
             CritModelRenderer.render(context);
             CritBillboardFX.render(context);
+         } else if (com.voidcyan.client.module.WorldEnvironment.drawsBolts()) {
+            // World Environment lightning (Lightning and Storm) uses the same spark renderer.
+            CritBillboardFX.render(context);
          }
 
          FeatureWorld.render(context);
+         com.voidcyan.client.more.MoreModules.renderWorld(context);
+         com.voidcyan.client.module.LightLevelOverlay.render(context);
 
          if (isWaypointsEnabled) {
             WaypointRenderer.renderAll3D(context);
@@ -3123,13 +4195,13 @@ public class VoidCyanClient implements ClientModInitializer {
             PlayerTrailManager.renderTrails(context);
          }
 
-         if (isChinaHatEnabled) {
-            ChinaHatRenderer.renderAll(context);
-         }
 
          if (isPlayerEffectEnabled) {
             com.voidcyan.client.module.PlayerEffectRenderer.renderAll(context);
          }
+
+         com.voidcyan.client.cosmetic.CosmeticRenderer.render(context);
+         com.voidcyan.client.cosmetic.ForceAura.render(context);
 
          if (isLogoutSpotsEnabled) {
             LogoutSpotsManager.renderAll(context);
@@ -3175,7 +4247,7 @@ public class VoidCyanClient implements ClientModInitializer {
          }
       });
       ClientTickEvents.END_CLIENT_TICK.register((EndTick)client -> {
-         if (!isDamageColorEnabled && !isTotemPopColorEnabled) updateHitColorTexture();
+         updateHitColorTexture();
          CritBillboardFX.tickSparks(1.0F);
          // Effects module: fire "death" trigger when the local player dies.
          if (client.player != null && client.player.isDead() && !wasLocalPlayerDeadLastTick) {
@@ -3190,19 +4262,7 @@ public class VoidCyanClient implements ClientModInitializer {
             }
          }
 
-         if (isFullbrightEnabled && client.player != null) {
-            // Only refresh when missing or about to run out, instead of allocating a new effect every tick.
-            StatusEffectInstance nv = client.player.getStatusEffect(StatusEffects.NIGHT_VISION);
-            if (nv == null || nv.getDuration() < 200 || nv.getAmplifier() != 255) {
-               client.player.addStatusEffect(new StatusEffectInstance(StatusEffects.NIGHT_VISION, 300, 255, false, false, false));
-            }
-         } else if (!isFullbrightEnabled && client.player != null) {
-            StatusEffectInstance effect = client.player.getStatusEffect(StatusEffects.NIGHT_VISION);
-            if (effect != null && effect.getAmplifier() == 255) {
-               client.player.removeStatusEffect(StatusEffects.NIGHT_VISION);
-            }
-         }
-
+         // Fullbright is handled purely in the lightmap mixin; no status effects are added to the player.
          WaypointManager.tickServerCheck(client);
          TargetHudRenderer.trackNearbyPlayers();
          StreakManager.tick();
@@ -3245,8 +4305,8 @@ public class VoidCyanClient implements ClientModInitializer {
             }
          }
 
-         if (client.currentScreen == null && isComboCounterEnabled && comboResetKeybind != -1) {
-            boolean isPressed = GLFW.glfwGetKey(window, comboResetKeybind) == 1;
+         if (client.currentScreen == null && isComboCounterEnabled && comboResetKeybind > 0) {
+            boolean isPressed = keyDown(window, comboResetKeybind);
             if (isPressed && !comboResetKeyWasPressed) {
                currentCombo = 0;
                lastComboHitTime = 0L;
@@ -3255,8 +4315,8 @@ public class VoidCyanClient implements ClientModInitializer {
             comboResetKeyWasPressed = isPressed;
          }
 
-         if (client.currentScreen == null && isTargetHudEnabled && targetHudResetKeybind != -1) {
-            boolean isPressed = GLFW.glfwGetKey(window, targetHudResetKeybind) == 1;
+         if (client.currentScreen == null && isTargetHudEnabled && targetHudResetKeybind > 0) {
+            boolean isPressed = keyDown(window, targetHudResetKeybind);
             if (isPressed && !targetHudResetKeyWasPressed) {
                TargetHudRenderer.resetItemTracker();
             }
@@ -3264,9 +4324,16 @@ public class VoidCyanClient implements ClientModInitializer {
             targetHudResetKeyWasPressed = isPressed;
          }
 
+         if (freelookAuto && (client.currentScreen == null || !freelookAutoContainer)) {
+            // The container that switched freelook on closed: back to the old camera
+            freelookAuto = false;
+            freelookActive = false;
+            client.options.setPerspective(preFreelookPerspective);
+         }
+
          if (isFreelookEnabled && client.currentScreen == null) {
             if (freelookToggleMode) {
-               boolean isPressed = GLFW.glfwGetKey(window, freelookKey) == 1;
+               boolean isPressed = keyDown(window, freelookKey);
                if (isPressed && !freelookKeyWasPressed) {
                   freelookActive = !freelookActive;
                   if (freelookActive && client.player != null) {
@@ -3281,7 +4348,7 @@ public class VoidCyanClient implements ClientModInitializer {
 
                freelookKeyWasPressed = isPressed;
             } else {
-               boolean isPressed = GLFW.glfwGetKey(window, freelookKey) == 1;
+               boolean isPressed = keyDown(window, freelookKey);
                if (isPressed) {
                   if (!freelookActive && client.player != null) {
                      freelookActive = true;
@@ -3295,13 +4362,24 @@ public class VoidCyanClient implements ClientModInitializer {
                   client.options.setPerspective(preFreelookPerspective);
                }
             }
+         } else if (isFreelookEnabled && freelookAutoContainer && client.currentScreen instanceof net.minecraft.client.gui.screen.ingame.HandledScreen && client.player != null) {
+            // Auto freelook: opening the inventory or a container switches to the freelook camera
+            if (!freelookActive) {
+               freelookActive = true;
+               freelookAuto = true;
+               freelookYaw = freelookAutoBaseYaw = client.player.getYaw();
+               freelookPitch = freelookAutoBasePitch = client.player.getPitch();
+               preFreelookPerspective = client.options.getPerspective();
+               client.options.setPerspective(Perspective.THIRD_PERSON_BACK);
+            }
          } else if (freelookActive) {
             freelookActive = false;
+            freelookAuto = false;
             client.options.setPerspective(preFreelookPerspective);
          }
 
-         if (isStopwatchEnabled && stopwatchKey != -1 && client.currentScreen == null) {
-            boolean stopwatchKeyDown = GLFW.glfwGetKey(window, stopwatchKey) == 1;
+         if (isStopwatchEnabled && stopwatchKey > 0 && client.currentScreen == null) {
+            boolean stopwatchKeyDown = keyDown(window, stopwatchKey);
             if (stopwatchKeyDown && !stopwatchKeyWasPressed) {
                StopwatchManager.toggleRunning();
             }
@@ -3312,7 +4390,7 @@ public class VoidCyanClient implements ClientModInitializer {
          }
 
          if (isZoomEnabled && client.currentScreen == null) {
-            boolean zoomKeyDown = GLFW.glfwGetKey(window, zoomKey) == 1;
+            boolean zoomKeyDown = keyDown(window, zoomKey);
             if (zoomToggleMode) {
                if (zoomKeyDown && !zoomKeyWasPressed) {
                   zoomActive = !zoomActive;
@@ -3428,6 +4506,13 @@ public class VoidCyanClient implements ClientModInitializer {
 
          return message;
       });
+      // Click Sounds: every mouse press in a menu
+      net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register((client, screen, w, h) ->
+         net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents.beforeMouseClick(screen).register((s, click) -> com.voidcyan.client.util.ClickSounds.onScreenClick(s)));
+      // Drugs: rainbow / color wash under the hotbar and crosshair
+      net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementBefore(
+         net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements.MISC_OVERLAYS, Identifier.of("voidcyan", "drugs_overlay"),
+         (context, tickCounter) -> com.voidcyan.client.module.Drugs.renderOverlay(context));
       HudRenderCallback.EVENT
          .register(
             (HudRenderCallback)(drawContext, tickCounter) -> {
@@ -3463,50 +4548,56 @@ public class VoidCyanClient implements ClientModInitializer {
             }
          );
       HudRenderCallback.EVENT.register((HudRenderCallback)(context, tickCounter) -> {
+         // F1 hides the HUD: ours too
+         if (MinecraftClient.getInstance().options.hudHidden) return;
          if (isFpsGraphEnabled) {
             FpsGraphManager.onFrame();
          }
 
+         // the AFK screen is up: it covers the panels too
+         if (com.voidcyan.client.more.MoreModules.hudCovered()) return;
+
          if (isInvHudEnabled) {
-            applyScale(context, invHudX, invHudY, invHudScale);
+            applyScale(context, "Inventory", invHudX, invHudY, invHudScale);
             renderInvHud(context);
             resetScale(context);
          }
 
          if (isCoordinatesEnabled) {
-            applyScale(context, coordinatesX, coordinatesY, coordinatesScale);
+            applyScale(context, "Coordinates", coordinatesX, coordinatesY, coordinatesScale);
             renderCoordinates(context);
             resetScale(context);
          }
 
          if (isCpsEnabled) {
-            applyScale(context, cpsX, cpsY, cpsScale);
+            applyScale(context, "CPS", cpsX, cpsY, cpsScale);
             renderCps(context);
             resetScale(context);
          }
 
          if (isKeystrokesEnabled) {
-            applyScale(context, keystrokesX, keystrokesY, keystrokesScale);
+            applyScale(context, "Keystrokes", keystrokesX, keystrokesY, keystrokesScale);
             renderKeystrokes(context);
             resetScale(context);
          }
 
          if (isCompassEnabled) {
-            applyScale(context, compassX, compassY, compassScale);
+            applyScale(context, "Compass", compassX, compassY, compassScale);
             renderCompass(context);
             resetScale(context);
          }
 
          if (isArmorStatusEnabled) {
-            applyScale(context, armorStatusX, armorStatusY, armorStatusScale);
+            applyScale(context, "Armor Status", armorStatusX, armorStatusY, armorStatusScale);
             renderArmorStatus(context);
             resetScale(context);
          }
 
          FeatureModules.renderHud(context);
+         com.voidcyan.client.more.MoreModules.renderHud(context);
 
          if (isTargetHudEnabled) {
-            applyScale(context, targetHudX, targetHudY, targetHudScale);
+            applyScale(context, "Target HUD", targetHudX, targetHudY, targetHudScale);
             TargetHudRenderer.render(context);
             resetScale(context);
 
@@ -3516,55 +4607,113 @@ public class VoidCyanClient implements ClientModInitializer {
          }
 
          if (isTargetHudEnabled && targetHudShowEnemyCrucials) {
-            applyScale(context, enemyCrucialsHudX, enemyCrucialsHudY, enemyCrucialsHudScale);
+            applyScale(context, "Enemy Info", enemyCrucialsHudX, enemyCrucialsHudY, enemyCrucialsHudScale);
             EnemyCrucialsHudRenderer.render(context);
             resetScale(context);
          }
 
          if (isTargetHudEnabled && targetHudMmoArmorDisplay) {
-            applyScale(context, targetHudMmoArmorX, targetHudMmoArmorY, targetHudMmoArmorScale);
+            applyScale(context, "MMO Armor Display", targetHudMmoArmorX, targetHudMmoArmorY, targetHudMmoArmorScale);
             MmoArmorHudRenderer.render(context);
             resetScale(context);
          }
 
          if (isStatsHudEnabled) {
-            applyScale(context, statsHudX, statsHudY, statsHudScale);
+            applyScale(context, "Stats HUD", statsHudX, statsHudY, statsHudScale);
             renderStatsHud(context);
             resetScale(context);
          }
 
          if (isPotionStatusEnabled) {
-            applyScale(context, potionStatusX, potionStatusY, potionStatusScale);
+            applyScale(context, "Potion Status", potionStatusX, potionStatusY, potionStatusScale);
             PotionStatusRenderer.render(context);
             resetScale(context);
          }
 
          if (isComboCounterEnabled) {
-            applyScale(context, comboCounterX, comboCounterY, comboCounterScale);
+            applyScale(context, "Combo Counter", comboCounterX, comboCounterY, comboCounterScale);
             renderComboCounter(context);
             resetScale(context);
          }
 
          if (isNotificationsEnabled) {
-            applyScale(context, notificationsX, notificationsY, notificationsScale);
+            applyScale(context, "Notifications", notificationsX, notificationsY, notificationsScale);
             renderNotifications(context);
             resetScale(context);
          }
 
+         if (isItemNotifEnabled || com.voidcyan.client.module.ItemNotifications.hasAlerts()) {
+            applyScale(context, "Item Notifications", itemNotifX, itemNotifY, itemNotifScale);
+            com.voidcyan.client.module.ItemNotifications.render(context);
+            resetScale(context);
+         }
+
+         if (isActionDelayEnabled) {
+            applyScale(context, "Action Delay", actionDelayX, actionDelayY, actionDelayScale);
+            com.voidcyan.client.module.ActionDelay.render(context, MinecraftClient.getInstance().currentScreen instanceof com.voidcyan.client.screen.EditHudScreen);
+            resetScale(context);
+         }
+
+         if (isHotbarKeysEnabled) {
+            com.voidcyan.client.module.HotbarKeys.render(context);
+         }
+
+         if (isHealCounterEnabled) {
+            applyScale(context, "Heal Counter", healCounterX, healCounterY, healCounterScale);
+            com.voidcyan.client.module.HealCounter.render(context, MinecraftClient.getInstance().currentScreen instanceof com.voidcyan.client.screen.EditHudScreen);
+            resetScale(context);
+         }
+
+         if (com.voidcyan.client.module.SuppliesHud.enabled) {
+            applyScale(context, "Supplies HUD", com.voidcyan.client.module.SuppliesHud.x, com.voidcyan.client.module.SuppliesHud.y, com.voidcyan.client.module.SuppliesHud.scale);
+            com.voidcyan.client.module.SuppliesHud.render(context, MinecraftClient.getInstance().currentScreen instanceof com.voidcyan.client.screen.EditHudScreen);
+            resetScale(context);
+         }
+
+         if (com.voidcyan.client.module.ElytraHud.enabled) {
+            applyScale(context, "Elytra HUD", com.voidcyan.client.module.ElytraHud.x, com.voidcyan.client.module.ElytraHud.y, com.voidcyan.client.module.ElytraHud.scale);
+            com.voidcyan.client.module.ElytraHud.render(context, MinecraftClient.getInstance().currentScreen instanceof com.voidcyan.client.screen.EditHudScreen);
+            resetScale(context);
+         }
+
+         if (com.voidcyan.client.module.ShieldTimer.enabled) {
+            applyScale(context, "Shield Timer", com.voidcyan.client.module.ShieldTimer.x, com.voidcyan.client.module.ShieldTimer.y, com.voidcyan.client.module.ShieldTimer.scale);
+            com.voidcyan.client.module.ShieldTimer.render(context, MinecraftClient.getInstance().currentScreen instanceof com.voidcyan.client.screen.EditHudScreen);
+            resetScale(context);
+         }
+
+         if (com.voidcyan.client.module.KillFeed.enabled) {
+            applyScale(context, "Kill Feed", com.voidcyan.client.module.KillFeed.x, com.voidcyan.client.module.KillFeed.y, com.voidcyan.client.module.KillFeed.scale);
+            com.voidcyan.client.module.KillFeed.render(context, MinecraftClient.getInstance().currentScreen instanceof com.voidcyan.client.screen.EditHudScreen);
+            resetScale(context);
+         }
+
+         if (com.voidcyan.client.module.KillStreak.enabled) {
+            applyScale(context, "Kill Streak", com.voidcyan.client.module.KillStreak.x, com.voidcyan.client.module.KillStreak.y, com.voidcyan.client.module.KillStreak.scale);
+            com.voidcyan.client.module.KillStreak.render(context, MinecraftClient.getInstance().currentScreen instanceof com.voidcyan.client.screen.EditHudScreen);
+            resetScale(context);
+         }
+
+         if (isGroundDistEnabled) {
+            applyScale(context, "Ground Distance", groundDistX, groundDistY, groundDistScale);
+            com.voidcyan.client.module.GroundDistance.render(context, MinecraftClient.getInstance().currentScreen instanceof com.voidcyan.client.screen.EditHudScreen);
+            resetScale(context);
+         }
+
          if (isPingDisplayEnabled) {
-            applyScale(context, pingDisplayX, pingDisplayY, pingDisplayScale);
+            applyScale(context, "Ping Display", pingDisplayX, pingDisplayY, pingDisplayScale);
             renderPingDisplay(context);
             resetScale(context);
          }
 
          if (isLowHealthAlarmEnabled) {
-            applyScale(context, lowHealthAlarmX, lowHealthAlarmY, lowHealthAlarmScale);
+            applyScale(context, "Low Health", lowHealthAlarmX, lowHealthAlarmY, lowHealthAlarmScale);
             LowHealthAlarmManager.render(context);
             resetScale(context);
          }
 
          if (isPotWarningEnabled) {
-            applyScale(context, potWarningX, potWarningY, potWarningScale);
+            applyScale(context, "Pot Warning", potWarningX, potWarningY, potWarningScale);
             PotWarningManager.render(context);
             resetScale(context);
          }
@@ -3576,49 +4725,67 @@ public class VoidCyanClient implements ClientModInitializer {
          }
 
          if (isServerInfoEnabled) {
-            applyScale(context, serverInfoX, serverInfoY, serverInfoScale);
+            applyScale(context, "Server Info", serverInfoX, serverInfoY, serverInfoScale);
             ServerInfoManager.render(context);
             resetScale(context);
          }
 
          if (isSpeedDisplayEnabled) {
-            applyScale(context, speedDisplayX, speedDisplayY, speedDisplayScale);
+            applyScale(context, "Speed Display", speedDisplayX, speedDisplayY, speedDisplayScale);
             renderSpeedDisplay(context);
             resetScale(context);
          }
 
          if (isBiomeDisplayEnabled) {
-            applyScale(context, biomeDisplayX, biomeDisplayY, biomeDisplayScale);
+            applyScale(context, "Biome Display", biomeDisplayX, biomeDisplayY, biomeDisplayScale);
             renderBiomeDisplay(context);
             resetScale(context);
          }
 
+         if (isDonutRegionsEnabled) {
+            applyScale(context, "Donut Regions", donutRegionsX, donutRegionsY, donutRegionsScale);
+            com.voidcyan.client.module.DonutRegionsHud.render(context);
+            resetScale(context);
+         }
+
+         if (com.voidcyan.client.module.Minimap.enabled) {
+            applyScale(context, com.voidcyan.client.module.Minimap.resolvedX(), com.voidcyan.client.module.Minimap.y, com.voidcyan.client.module.Minimap.scale);
+            com.voidcyan.client.module.Minimap.render(context);
+            resetScale(context);
+         }
+
+         if (com.voidcyan.client.module.NowPlaying.visible()) {
+            applyScale(context, "Now Playing", com.voidcyan.client.module.NowPlaying.x, com.voidcyan.client.module.NowPlaying.y, com.voidcyan.client.module.NowPlaying.scale);
+            com.voidcyan.client.module.NowPlaying.render(context);
+            resetScale(context);
+         }
+
          if (isEntityCounterEnabled) {
-            applyScale(context, entityCounterX, entityCounterY, entityCounterScale);
+            applyScale(context, "Entity Counter", entityCounterX, entityCounterY, entityCounterScale);
             renderEntityCounter(context);
             resetScale(context);
          }
 
          if (isIrlClockEnabled) {
-            applyScale(context, irlClockX, irlClockY, irlClockScale);
+            applyScale(context, "IRL Clock", irlClockX, irlClockY, irlClockScale);
             renderIrlClock(context);
             resetScale(context);
          }
 
          if (isTotemCounterEnabled) {
-            applyScale(context, totemCounterX, totemCounterY, totemCounterScale);
+            applyScale(context, "Totem Counter", totemCounterX, totemCounterY, totemCounterScale);
             renderTotemCounter(context);
             resetScale(context);
          }
 
          if (isArrowCounterEnabled) {
-            applyScale(context, arrowCounterX, arrowCounterY, arrowCounterScale);
+            applyScale(context, "Arrow Counter", arrowCounterX, arrowCounterY, arrowCounterScale);
             renderArrowCounter(context);
             resetScale(context);
          }
 
          if (isReachDisplayEnabled) {
-            applyScale(context, reachDisplayX, reachDisplayY, reachDisplayScale);
+            applyScale(context, "Reach Display", reachDisplayX, reachDisplayY, reachDisplayScale);
             renderReachDisplay(context);
             resetScale(context);
          }
@@ -3636,13 +4803,13 @@ public class VoidCyanClient implements ClientModInitializer {
          }
 
          if (isDeathInfoEnabled && deathInfoShowOnScreen && hasDeathInfo) {
-            applyScale(context, deathInfoX, deathInfoY, deathInfoScale);
+            applyScale(context, "Death Info", deathInfoX, deathInfoY, deathInfoScale);
             renderDeathInfo(context);
             resetScale(context);
          }
 
          if (isTpsDisplayEnabled) {
-            applyScale(context, tpsDisplayX, tpsDisplayY, tpsDisplayScale);
+            applyScale(context, "TPS Display", tpsDisplayX, tpsDisplayY, tpsDisplayScale);
             renderTpsDisplay(context);
             resetScale(context);
          }
@@ -3653,30 +4820,29 @@ public class VoidCyanClient implements ClientModInitializer {
             resetScale(context);
          }
 
-         if (isWatermarkEnabled) {
-            applyScale(context, watermarkX, watermarkY, watermarkScale);
-            WatermarkManager.render(context);
-            resetScale(context);
-         }
+         // The HUD watermark can be turned off; the one over in-game menus (FeatureModules) always shows.
+         if (isWatermarkEnabled) renderWatermark(context);
 
          if (isKeybindsDisplayEnabled) {
             KeybindsHudRenderer.render(context);
          }
 
          if (isArrayListEnabled) {
-            applyScale(context, arrayListX, arrayListY, arrayListScale);
+            applyScale(context, "Array List", arrayListX, arrayListY, arrayListScale);
             ArrayListManager.render(context);
             resetScale(context);
          }
 
+         com.voidcyan.client.module.IslandHud.render(context);
+
          if (isFpsCounterEnabled) {
-            applyScale(context, fpsCounterX, fpsCounterY, fpsCounterScale);
+            applyScale(context, "FPS Counter", fpsCounterX, fpsCounterY, fpsCounterScale);
             renderFpsCounter(context);
             resetScale(context);
          }
 
          if (isFpsGraphEnabled) {
-            applyScale(context, fpsGraphX, fpsGraphY, fpsGraphScale);
+            applyScale(context, "FPS Graph", fpsGraphX, fpsGraphY, fpsGraphScale);
             FpsGraphManager.render(context);
             resetScale(context);
          }
@@ -3685,12 +4851,8 @@ public class VoidCyanClient implements ClientModInitializer {
             TntTimerRenderer.renderHud(context);
          }
 
-         if (isWaypointsEnabled) {
-            renderWaypointHud(context);
-         }
-
          if (isTextHudEnabled) {
-            applyScale(context, textHudX, textHudY, textHudScale);
+            applyScale(context, "Custom Text", textHudX, textHudY, textHudScale);
             TextHudRenderer.render(context, 0, 0);
             resetScale(context);
          }
@@ -3702,7 +4864,7 @@ public class VoidCyanClient implements ClientModInitializer {
          }
 
          if (isMouseStrokesEnabled) {
-            applyScale(context, mouseStrokesX, mouseStrokesY, mouseStrokesScale);
+            applyScale(context, "Mouse Strokes", mouseStrokesX, mouseStrokesY, mouseStrokesScale);
             MouseStrokesRenderer.render(context);
             resetScale(context);
          }
@@ -3719,7 +4881,63 @@ public class VoidCyanClient implements ClientModInitializer {
       });
    }
 
+   /**
+    * HUD parts pinned to spots in the world (waypoint markers, logout spots). Drawn on every real frame outside the
+    * HUD FPS Limit cache, so they stay glued to the world while you turn instead of lagging at the HUD frame rate.
+    */
+   public static void renderLiveHud(DrawContext context) {
+      if (MinecraftClient.getInstance().options.hudHidden) return;
+      try {
+         if (isWaypointsEnabled) WaypointRenderer.renderHud(context);
+         if (isLogoutSpotsEnabled) LogoutSpotsManager.renderHud(context);
+         if (com.voidcyan.client.module.ShieldTimer.enabled) com.voidcyan.client.module.ShieldTimer.renderWorld(context);
+      } catch (Throwable t) {
+         // Never let a marker break the frame
+      }
+   }
+
    private static final int[] KEYSTROKE_KEYS = {48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 32, 256, 257, 258, 259, 340, 344, 341, 345, 342, 346, 280, 45, 61, 91, 93, 92, 59, 39, 44, 46, 47};
+
+   /**
+    * HUD FPS Limit: work the HUD callbacks normally do every frame that must keep running on frames where the
+    * HUD is replayed instead of drawn (FPS graph samples, CPS click detection).
+    */
+   public static void onHudFrameSkipped() {
+      if (isFpsGraphEnabled) FpsGraphManager.onFrame();
+      MinecraftClient client = MinecraftClient.getInstance();
+      if (client.currentScreen == null) {
+         long window = client.getWindow().getHandle();
+         boolean left = GLFW.glfwGetMouseButton(window, 0) == 1;
+         boolean right = GLFW.glfwGetMouseButton(window, 1) == 1;
+         if (left && !wasLeftMouseDown) recordClick(0);
+         wasLeftMouseDown = left;
+         if (right && !wasRightMouseDown) recordClick(1);
+         wasRightMouseDown = right;
+      }
+   }
+
+   /** Keyboard key held? Unbound keys (-1, 0) are skipped; polling them makes GLFW log "Invalid key" every frame. */
+   private static boolean keyDown(long window, int key) {
+      return key >= GLFW.GLFW_KEY_SPACE && GLFW.glfwGetKey(window, key) == 1;
+   }
+
+   /** Draws the watermark at its custom (dragged) spot or chosen corner. */
+   public static void renderWatermark(DrawContext context) {
+      // The Cards and Standard Client GUIs show their own name: the watermark would sit on top of it
+      if (MinecraftClient.getInstance().currentScreen instanceof com.voidcyan.client.screen.AltGuiScreen) return;
+      if (watermarkCorner == 0) {
+         applyScale(context, "Watermark", watermarkX, watermarkY, watermarkScale);
+         WatermarkManager.render(context);
+         resetScale(context);
+      } else {
+         WatermarkManager.renderCorner(context, watermarkCorner);
+      }
+   }
+
+   /** applyScale for an Edit HUD element: its Alignment (HudAlign) shifts it so the chosen side stays put. */
+   public static void applyScale(DrawContext context, String element, int x, int y, float scale) {
+      applyScale(context, com.voidcyan.client.module.HudAlign.x(element, x, scale), y, scale);
+   }
 
    public static void applyScale(DrawContext context, int x, int y, float scale) {
       MinecraftClient _mc = MinecraftClient.getInstance();
@@ -3748,16 +4966,18 @@ public class VoidCyanClient implements ClientModInitializer {
             if (shouldUpdateHudValues()) {
                int fps = FpsGraphManager.currentFps > 0 ? FpsGraphManager.currentFps : client.getCurrentFps();
                cachedFpsText = "FPS: " + fps;
+               cachedFps = fps;
             }
 
             int x = 0;
             int y = 0;
-            context.fill(x, y, x + 80, y + 20, Integer.MIN_VALUE);
-            context.fill(x, y, x + 80, y + 1, getPrimaryColor());
-            context.fill(x, y, x + 1, y + 20, getPrimaryColor());
-            context.fill(x + 79, y, x + 80, y + 20, getPrimaryColor());
-            context.fill(x, y + 19, x + 80, y + 20, getPrimaryColor());
-            context.drawTextWithShadow(client.textRenderer, cachedFpsText, x + 5, y + 5, -1);
+            com.voidcyan.client.module.HudBox.draw(context, "FPS Counter", x, y, x + 80, y + 20);
+            // Label on the left, the number on the right; it only turns yellow / red when frames drop
+            String v = cachedFps < 0 ? "--" : String.valueOf(cachedFps);
+            int col = cachedFps < 0 || cachedFps >= 60 ? com.voidcyan.client.module.HudPaint.text() : cachedFps >= 30 ? 0xFFFFD166 : 0xFFFF6B6B;
+            boolean solid = com.voidcyan.client.module.HudBox.solid("FPS Counter");
+            com.voidcyan.client.module.HudPaint.text(context, client.textRenderer, "FPS", x + 6, y + 6, com.voidcyan.client.module.HudPaint.muted(), solid);
+            com.voidcyan.client.module.HudPaint.text(context, client.textRenderer, v, x + 80 - 6 - client.textRenderer.getWidth(v), y + 6, col, solid);
          }
       }
    }
@@ -3773,18 +4993,26 @@ public class VoidCyanClient implements ClientModInitializer {
                   int playerZ = (int)client.player.getZ();
                   String direction = getCardinalDirection(client.player.getYaw());
                   cachedCoordsText = String.format("XYZ: %d %d %d [%s]", playerX, playerY, playerZ, direction);
-                  cachedCoordsWidth = client.textRenderer.getWidth(cachedCoordsText) + 10;
+                  cachedCoordsParts = new String[]{String.valueOf(playerX), String.valueOf(playerY), String.valueOf(playerZ), direction};
+                  cachedCoordsWidth = coordsWidth(client.textRenderer);
                }
 
                int x = 0;
                int y = 0;
                int tw = cachedCoordsWidth;
-               context.fill(x, y, x + tw, y + 20, Integer.MIN_VALUE);
-               context.fill(x, y, x + tw, y + 1, getPrimaryColor());
-               context.fill(x, y, x + 1, y + 20, getPrimaryColor());
-               context.fill(x + tw - 1, y, x + tw, y + 20, getPrimaryColor());
-               context.fill(x, y + 19, x + tw, y + 20, getPrimaryColor());
-               context.drawTextWithShadow(client.textRenderer, cachedCoordsText, x + 5, y + 5, -1);
+               com.voidcyan.client.module.HudBox.draw(context, "Coordinates", x, y, x + tw, y + 20);
+               // "X 12  Y 64  Z -30  N": dimmed axis letters, the numbers, the facing in the accent color
+               net.minecraft.client.font.TextRenderer tr = client.textRenderer;
+               boolean solid = com.voidcyan.client.module.HudBox.solid("Coordinates");
+               int cx = x + 6;
+               for (int i = 0; i < 3; i++) {
+                  String axis = i == 0 ? "X" : i == 1 ? "Y" : "Z";
+                  com.voidcyan.client.module.HudPaint.text(context, tr, axis, cx, y + 6, com.voidcyan.client.module.HudPaint.muted(), solid);
+                  cx += tr.getWidth(axis) + 3;
+                  com.voidcyan.client.module.HudPaint.text(context, tr, cachedCoordsParts[i], cx, y + 6, com.voidcyan.client.module.HudPaint.text(), solid);
+                  cx += tr.getWidth(cachedCoordsParts[i]) + 7;
+               }
+               com.voidcyan.client.module.HudPaint.text(context, tr, cachedCoordsParts[3], cx, y + 6, com.voidcyan.client.module.HudPaint.accent(), solid);
             }
          }
       }
@@ -3792,6 +5020,13 @@ public class VoidCyanClient implements ClientModInitializer {
 
    public static int getCoordinatesHudWidth() {
       return cachedCoordsWidth;
+   }
+
+   /** Coordinates panel width: "X 12  Y 64  Z -30  N" with the panel's padding. */
+   private static int coordsWidth(net.minecraft.client.font.TextRenderer tr) {
+      int w = 6;
+      for (int i = 0; i < 3; i++) w += tr.getWidth(i == 0 ? "X" : i == 1 ? "Y" : "Z") + 3 + tr.getWidth(cachedCoordsParts[i]) + 7;
+      return w + tr.getWidth(cachedCoordsParts[3]) + 6;
    }
 
    private static String getCardinalDirection(float yaw) {
@@ -3813,6 +5048,13 @@ public class VoidCyanClient implements ClientModInitializer {
       }
    }
 
+   /** A one-line text HUD: its panel and "Label: value" text with the label dimmed. */
+   private static void hudLine(DrawContext context, net.minecraft.client.font.TextRenderer tr, String module, String text, int valueColor) {
+      int w = com.voidcyan.client.module.HudBox.textWidth(tr, text) + 12;
+      com.voidcyan.client.module.HudBox.draw(context, module, 0, 0, w, 20);
+      com.voidcyan.client.module.HudBox.text(context, tr, module, text, 6, 6, valueColor);
+   }
+
    public static void renderCps(DrawContext context) {
       if (isCpsEnabled) {
          MinecraftClient client = MinecraftClient.getInstance();
@@ -3824,19 +5066,16 @@ public class VoidCyanClient implements ClientModInitializer {
             rightClickTimestamps.removeIf(timestamp -> currentTime - timestamp > 1000L);
             int leftCps = leftClickTimestamps.size();
             int rightCps = rightClickTimestamps.size();
-            String cpsText = leftCps + " | " + rightCps;
-            int textWidth = client.textRenderer.getWidth(cpsText);
-            context.fill(x, y, x + textWidth + 10, y + 20, Integer.MIN_VALUE);
-            context.fill(x, y, x + textWidth + 10, y + 1, getPrimaryColor());
-            context.fill(x, y, x + 1, y + 20, getPrimaryColor());
-            context.fill(x + textWidth + 9, y, x + textWidth + 10, y + 20, getPrimaryColor());
-            context.fill(x, y + 19, x + textWidth + 10, y + 20, getPrimaryColor());
-            context.drawTextWithShadow(client.textRenderer, cpsText, x + 5, y + 5, -1);
+            String cpsText = "CPS: " + leftCps + " · " + rightCps;
+            int w = Math.max(60, com.voidcyan.client.module.HudBox.textWidth(client.textRenderer, cpsText) + 12);
+            com.voidcyan.client.module.HudBox.draw(context, "CPS", x, y, x + w, y + 20);
+            com.voidcyan.client.module.HudBox.text(context, client.textRenderer, "CPS", cpsText, x + 6, y + 6, com.voidcyan.client.module.HudPaint.text());
          }
       }
    }
 
    public static void recordClick(int button) {
+      com.voidcyan.client.util.ClickSounds.onGameClick();
       long timestamp = System.currentTimeMillis();
       if (button == 0) {
          leftClickTimestamps.add(timestamp);
@@ -3845,6 +5084,9 @@ public class VoidCyanClient implements ClientModInitializer {
       } else if (button == 1) {
          rightClickTimestamps.add(timestamp);
       }
+      // Only the last second matters (CPS). Trimmed here too, so the lists can't grow all session while the CPS HUD is off.
+      leftClickTimestamps.removeIf(t -> timestamp - t > 1000L);
+      rightClickTimestamps.removeIf(t -> timestamp - t > 1000L);
    }
 
    public static void renderKeystrokes(DrawContext context) {
@@ -3955,11 +5197,7 @@ public class VoidCyanClient implements ClientModInitializer {
                int barWidth = 200;
                int barHeight = 30;
                int centerX = x + barWidth / 2;
-               context.fill(x, y, x + barWidth, y + barHeight, Integer.MIN_VALUE);
-               context.fill(x, y, x + barWidth, y + 1, getPrimaryColor());
-               context.fill(x, y + barHeight - 1, x + barWidth, y + barHeight, getPrimaryColor());
-               context.fill(x, y, x + 1, y + barHeight, getPrimaryColor());
-               context.fill(x + barWidth - 1, y, x + barWidth, y + barHeight, getPrimaryColor());
+               com.voidcyan.client.module.HudBox.draw(context, "Compass", x, y, x + barWidth, y + barHeight);
                int pixelsPerDegree = 2;
                int visibleDegrees = barWidth / pixelsPerDegree;
                int halfVisible = visibleDegrees / 2;
@@ -4034,7 +5272,10 @@ public class VoidCyanClient implements ClientModInitializer {
                int gap = 2;
                int bgWidth;
                int bgHeight;
-               int slotW = itemSize + gap;
+               // Vanilla: hotbar slots, sharing their borders like the hotbar
+               boolean van = armorStatusVanillaSlots;
+               int step = van ? 21 : itemSize + gap;
+               int slotW = step;
                if (armorStatusOrientation == 1) {
                   for (int slot : armorSlots) {
                      ItemStack st = client.player.getEquippedStack(switch (slot) {
@@ -4057,16 +5298,12 @@ public class VoidCyanClient implements ClientModInitializer {
                   bgHeight = itemSize + gap * 2 + 5;
                } else {
                   bgWidth = 100;
-                  bgHeight = itemSize * 4 + gap * 5 + 5;
+                  bgHeight = van ? 21 * 4 + 4 : itemSize * 4 + gap * 5 + 5;
                }
 
-               if (!armorStatusTransparentBg) {
+               if (!com.voidcyan.client.module.HudBox.style("Armor Status").transparent) {
                   if (armorStatusGlow) drawBorderGlow(context, x, y, bgWidth, bgHeight, getPrimaryColor());
-                  context.fill(x, y, x + bgWidth, y + bgHeight, Integer.MIN_VALUE);
-                  context.fill(x, y, x + bgWidth, y + 1, getPrimaryColor());
-                  context.fill(x, y + bgHeight - 1, x + bgWidth, y + bgHeight, getPrimaryColor());
-                  context.fill(x, y, x + 1, y + bgHeight, getPrimaryColor());
-                  context.fill(x + bgWidth - 1, y, x + bgWidth, y + bgHeight, getPrimaryColor());
+                  com.voidcyan.client.module.HudBox.draw(context, "Armor Status", x, y, x + bgWidth, y + bgHeight);
                }
 
                for (int i = 0; i < 4; i++) {
@@ -4081,17 +5318,47 @@ public class VoidCyanClient implements ClientModInitializer {
                   int itemX;
                   int itemY;
                   if (armorStatusOrientation == 1) {
-                     itemX = x + gap + i * slotW + (slotW - itemSize) / 2;
+                     itemX = x + gap + i * slotW + (slotW - (van ? 16 : itemSize)) / 2;
                      itemY = y + gap;
                   } else {
                      itemX = x + 5;
-                     itemY = y + gap + i * (itemSize + gap);
+                     itemY = van ? y + 2 + i * step : y + gap + i * step;
                   }
 
                   if (!stack.isEmpty() || armorStatusShowEmptySlots) {
+                     if (armorStatusVanillaSlots) {
+                        // A hotbar slot: the hotbar's first slot (with its left edge) and its right end, 22x22
+                        int cx = itemX - 3, cy = itemY - 1;
+                        context.drawGuiTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED, Identifier.ofVanilla("hud/hotbar"), 182, 22, 0, 0, cx, cy, 21, 22);
+                        context.drawGuiTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED, Identifier.ofVanilla("hud/hotbar"), 182, 22, 181, 0, cx + 21, cy, 1, 22);
+                     }
                      if (!stack.isEmpty()) {
                         context.drawItem(stack, itemX, itemY + 2);
                         context.drawStackOverlay(client.textRenderer, stack, itemX, itemY + 2);
+                     } else {
+                        // Show Empty Slots: the inventory's faded armor outline, and a dash where the durability goes
+                        String sprite = switch (slot) {
+                           case 3 -> "container/slot/helmet";
+                           case 2 -> "container/slot/chestplate";
+                           case 1 -> "container/slot/leggings";
+                           default -> "container/slot/boots";
+                        };
+                        if (armorStatusVanillaSlots) {
+                           // Just the armor outline in the slot, light so it shows on the dark hotbar
+                           context.drawGuiTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED, Identifier.ofVanilla(sprite), itemX, itemY + 2, 16, 16, 0xB0FFFFFF);
+                        } else {
+                        context.fill(itemX - 1, itemY + 1, itemX + 17, itemY + 19, 0x40000000);
+                        context.drawGuiTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED, Identifier.ofVanilla(sprite), itemX, itemY + 2, 16, 16, 0x90FFFFFF);
+                        if (armorStatusOrientation == 1) {
+                           context.getMatrices().pushMatrix();
+                           context.getMatrices().translate(itemX + (itemSize - client.textRenderer.getWidth("-") * 0.6F) / 2.0F, itemY - 8);
+                           context.getMatrices().scale(0.6F, 0.6F);
+                           context.drawTextWithShadow(client.textRenderer, "-", 0, 0, 0xFF808080);
+                           context.getMatrices().popMatrix();
+                        } else {
+                           context.drawTextWithShadow(client.textRenderer, "-", x + 28, itemY + 6, 0xFF808080);
+                        }
+                        }
                      }
 
                      if (!stack.isEmpty() && stack.isDamageable()) {
@@ -4534,11 +5801,7 @@ public class VoidCyanClient implements ClientModInitializer {
 
                int width = maxTextWidth + padX * 2;
                int height = padTop + lines.size() * (lineHeight + 1) - 1 + padBottom;
-               context.fill(x, y, x + width, y + height, Integer.MIN_VALUE);
-               context.fill(x, y, x + width, y + 1, getPrimaryColor());
-               context.fill(x, y + height - 1, x + width, y + height, getPrimaryColor());
-               context.fill(x, y, x + 1, y + height, getPrimaryColor());
-               context.fill(x + width - 1, y, x + width, y + height, getPrimaryColor());
+               com.voidcyan.client.module.HudBox.draw(context, "Stats HUD", x, y, x + width, y + height);
 
                for (int i = 0; i < lines.size(); i++) {
                   context.drawTextWithShadow(client.textRenderer, lines.get(i), x + padX, y + padTop + i * (lineHeight + 1), colors.get(i));
@@ -4565,11 +5828,7 @@ public class VoidCyanClient implements ClientModInitializer {
                int textWidth = client.textRenderer.getWidth(comboText);
                int x = 0;
                int y = 0;
-               context.fill(x, y, x + textWidth + 10, y + 20, Integer.MIN_VALUE);
-               context.fill(x, y, x + textWidth + 10, y + 1, getPrimaryColor());
-               context.fill(x, y, x + 1, y + 20, getPrimaryColor());
-               context.fill(x + textWidth + 9, y, x + textWidth + 10, y + 20, getPrimaryColor());
-               context.fill(x, y + 19, x + textWidth + 10, y + 20, getPrimaryColor());
+               com.voidcyan.client.module.HudBox.draw(context, "Combo Counter", x, y, x + textWidth + 10, y + 20);
                context.getMatrices().pushMatrix();
                context.getMatrices().translate(x + 5 + textWidth / 2.0F, y + 5 + 4.0F);
                context.getMatrices().scale(scale, scale);
@@ -4604,11 +5863,7 @@ public class VoidCyanClient implements ClientModInitializer {
                }
 
                int renderY = (int)(yOffset * slide);
-               context.fill(0, renderY, textWidth + 10, renderY + 20, Integer.MIN_VALUE);
-               context.fill(0, renderY, textWidth + 10, renderY + 1, getPrimaryColor());
-               context.fill(0, renderY, 1, renderY + 20, getPrimaryColor());
-               context.fill(textWidth + 9, renderY, textWidth + 10, renderY + 20, getPrimaryColor());
-               context.fill(0, renderY + 19, textWidth + 10, renderY + 20, getPrimaryColor());
+               com.voidcyan.client.module.HudBox.draw(context, "Notifications", 0, renderY, textWidth + 10, renderY + 20);
                int barWidth = (int)((textWidth + 10) * (1.0F - (float)elapsed / (float)notif.duration));
                if (barWidth < 0) {
                   barWidth = 0;
@@ -4651,27 +5906,15 @@ public class VoidCyanClient implements ClientModInitializer {
 
             boolean isLocal = client.isInSingleplayer() || client.getCurrentServerEntry() != null && client.getCurrentServerEntry().isLocal();
             String pingText = isLocal ? "Ping: SP" : "Ping: " + ping + "ms";
-            int textWidth = client.textRenderer.getWidth(pingText);
-            int boxW = textWidth + 10;
+            int boxW = com.voidcyan.client.module.HudBox.textWidth(client.textRenderer, pingText) + 12;
             int boxH = 20;
-            int color = -11141291;
-            if (!isLocal) {
-               if (ping > 150) {
-                  color = -43691;
-               } else if (ping > 80) {
-                  color = -171;
-               }
-            }
+            // Colored only when it's worth noticing
+            int color = isLocal || ping <= 80 ? com.voidcyan.client.module.HudPaint.text() : ping <= 150 ? 0xFFFFD166 : 0xFFFF6B6B;
 
             int x = 0;
             int y = 0;
-            context.fill(x, y, x + boxW, y + boxH, Integer.MIN_VALUE);
-            int accent = getPrimaryColor();
-            context.fill(x, y, x + boxW, y + 1, accent);
-            context.fill(x, y, x + 1, y + boxH, accent);
-            context.fill(x + boxW - 1, y, x + boxW, y + boxH, accent);
-            context.fill(x, y + boxH - 1, x + boxW, y + boxH, accent);
-            context.drawTextWithShadow(client.textRenderer, Text.literal(pingText), x + 5, y + 6, color);
+            com.voidcyan.client.module.HudBox.draw(context, "Ping Display", x, y, x + boxW, y + boxH);
+            com.voidcyan.client.module.HudBox.text(context, client.textRenderer, "Ping Display", pingText, x + 6, y + 6, color);
          }
       }
    }
@@ -4683,13 +5926,7 @@ public class VoidCyanClient implements ClientModInitializer {
             if (client.currentScreen == null) {
                if (System.currentTimeMillis() - lastReachTime <= 3000L) {
                   String reachText = String.format("Reach: %.2f", lastReachDistance);
-                  int textWidth = client.textRenderer.getWidth(reachText);
-                  context.fill(0, 0, textWidth + 10, 20, Integer.MIN_VALUE);
-                  context.fill(0, 0, textWidth + 10, 1, getPrimaryColor());
-                  context.fill(0, 0, 1, 20, getPrimaryColor());
-                  context.fill(textWidth + 9, 0, textWidth + 10, 20, getPrimaryColor());
-                  context.fill(0, 19, textWidth + 10, 20, getPrimaryColor());
-                  context.drawTextWithShadow(client.textRenderer, reachText, 5, 5, -1);
+                  hudLine(context, client.textRenderer, "ReachDisplay", reachText, com.voidcyan.client.module.HudPaint.text());
                }
             }
          }
@@ -4705,13 +5942,7 @@ public class VoidCyanClient implements ClientModInitializer {
                double dz = client.player.getVelocity().z;
                double speed = Math.sqrt(dx * dx + dz * dz) * 20.0;
                String text = String.format("Speed: %.2f BPS", speed);
-               int textWidth = client.textRenderer.getWidth(text);
-               context.fill(0, 0, textWidth + 10, 20, Integer.MIN_VALUE);
-               context.fill(0, 0, textWidth + 10, 1, getPrimaryColor());
-               context.fill(0, 0, 1, 20, getPrimaryColor());
-               context.fill(textWidth + 9, 0, textWidth + 10, 20, getPrimaryColor());
-               context.fill(0, 19, textWidth + 10, 20, getPrimaryColor());
-               context.drawTextWithShadow(client.textRenderer, text, 5, 5, -1);
+               hudLine(context, client.textRenderer, "SpeedDisplay", text, com.voidcyan.client.module.HudPaint.text());
             }
          }
       }
@@ -4735,13 +5966,7 @@ public class VoidCyanClient implements ClientModInitializer {
                }
 
                String text = "Biome: " + formattedName.toString().trim();
-               int textWidth = client.textRenderer.getWidth(text);
-               context.fill(0, 0, textWidth + 10, 20, Integer.MIN_VALUE);
-               context.fill(0, 0, textWidth + 10, 1, getPrimaryColor());
-               context.fill(0, 0, 1, 20, getPrimaryColor());
-               context.fill(textWidth + 9, 0, textWidth + 10, 20, getPrimaryColor());
-               context.fill(0, 19, textWidth + 10, 20, getPrimaryColor());
-               context.drawTextWithShadow(client.textRenderer, text, 5, 5, -1);
+               hudLine(context, client.textRenderer, "BiomeDisplay", text, com.voidcyan.client.module.HudPaint.text());
             }
          }
       }
@@ -4844,11 +6069,7 @@ public class VoidCyanClient implements ClientModInitializer {
 
                   int pw = maxWidth + 10;
                   int ph = lines.size() * 10 + 8;
-                  context.fill(0, 0, pw, ph, Integer.MIN_VALUE);
-                  context.fill(0, 0, pw, 1, getPrimaryColor());
-                  context.fill(0, 0, 1, ph, getPrimaryColor());
-                  context.fill(pw - 1, 0, pw, ph, getPrimaryColor());
-                  context.fill(0, ph - 1, pw, ph, getPrimaryColor());
+                  com.voidcyan.client.module.HudBox.draw(context, "EntityCounter", 0, 0, pw, ph);
 
                   for (int i = 0; i < lines.size(); i++) {
                      context.drawTextWithShadow(client.textRenderer, lines.get(i), 5, 4 + i * 10, colors.get(i));
@@ -4879,11 +6100,7 @@ public class VoidCyanClient implements ClientModInitializer {
                float scale = irlClockScale;
                int boxWidth = textWidth + 10;
                int boxHeight = 20;
-               context.fill(0, 0, boxWidth, boxHeight, Integer.MIN_VALUE);
-               context.fill(0, 0, boxWidth, 1, getPrimaryColor());
-               context.fill(0, 0, 1, boxHeight, getPrimaryColor());
-               context.fill(boxWidth - 1, 0, boxWidth, boxHeight, getPrimaryColor());
-               context.fill(0, boxHeight - 1, boxWidth, boxHeight, getPrimaryColor());
+               com.voidcyan.client.module.HudBox.draw(context, "IRL Clock", 0, 0, boxWidth, boxHeight);
                context.drawTextWithShadow(client.textRenderer, text, 5, 5, -1);
             }
          }
@@ -4904,13 +6121,7 @@ public class VoidCyanClient implements ClientModInitializer {
                }
 
                String text = "Totems: " + totems;
-               int textWidth = client.textRenderer.getWidth(text);
-               context.fill(0, 0, textWidth + 10, 20, Integer.MIN_VALUE);
-               context.fill(0, 0, textWidth + 10, 1, getPrimaryColor());
-               context.fill(0, 0, 1, 20, getPrimaryColor());
-               context.fill(textWidth + 9, 0, textWidth + 10, 20, getPrimaryColor());
-               context.fill(0, 19, textWidth + 10, 20, getPrimaryColor());
-               context.drawTextWithShadow(client.textRenderer, text, 5, 5, -1);
+               hudLine(context, client.textRenderer, "TotemCounter", text, com.voidcyan.client.module.HudPaint.text());
             }
          }
       }
@@ -4931,13 +6142,7 @@ public class VoidCyanClient implements ClientModInitializer {
                }
 
                String text = "Arrows: " + arrows;
-               int textWidth = client.textRenderer.getWidth(text);
-               context.fill(0, 0, textWidth + 10, 20, Integer.MIN_VALUE);
-               context.fill(0, 0, textWidth + 10, 1, getPrimaryColor());
-               context.fill(0, 0, 1, 20, getPrimaryColor());
-               context.fill(textWidth + 9, 0, textWidth + 10, 20, getPrimaryColor());
-               context.fill(0, 19, textWidth + 10, 20, getPrimaryColor());
-               context.drawTextWithShadow(client.textRenderer, text, 5, 5, -1);
+               hudLine(context, client.textRenderer, "ArrowCounter", text, com.voidcyan.client.module.HudPaint.text());
             }
          }
       }
@@ -4986,11 +6191,7 @@ public class VoidCyanClient implements ClientModInitializer {
          int boxW = maxTextW + 16 + 10;
          int x = 0;
          int y = 0;
-         context.fill(x, y, x + boxW, y + boxH, Integer.MIN_VALUE);
-         context.fill(x, y, x + boxW, y + 1, getPrimaryColor());
-         context.fill(x, y, x + 1, y + boxH, getPrimaryColor());
-         context.fill(x + boxW - 1, y, x + boxW, y + boxH, getPrimaryColor());
-         context.fill(x, y + boxH - 1, x + boxW, y + boxH, getPrimaryColor());
+         com.voidcyan.client.module.HudBox.draw(context, "Pack Display", x, y, x + boxW, y + boxH);
          int yOff = y + 5;
 
          for (String text : renderedTexts) {
@@ -5009,23 +6210,11 @@ public class VoidCyanClient implements ClientModInitializer {
       if (client.currentScreen == null) {
          String tpsText = String.format("TPS: %.1f", currentTps);
          int textWidth = client.textRenderer.getWidth(tpsText);
-         int color = -11141291;
-         if (currentTps < 18.0) {
-            color = -171;
-         }
-
-         if (currentTps < 15.0) {
-            color = -43691;
-         }
+         int color = currentTps >= 18.0 ? com.voidcyan.client.module.HudPaint.text() : currentTps >= 15.0 ? 0xFFFFD166 : 0xFFFF6B6B;
 
          int x = 0;
          int y = 0;
-         context.fill(x, y, x + textWidth + 10, y + 20, Integer.MIN_VALUE);
-         context.fill(x, y, x + textWidth + 10, y + 1, getPrimaryColor());
-         context.fill(x, y, x + 1, y + 20, getPrimaryColor());
-         context.fill(x + textWidth + 9, y, x + textWidth + 10, y + 20, getPrimaryColor());
-         context.fill(x, y + 19, x + textWidth + 10, y + 20, getPrimaryColor());
-         context.drawTextWithShadow(client.textRenderer, tpsText, x + 5, y + 5, color);
+         hudLine(context, client.textRenderer, "TPS Display", tpsText, color);
       }
    }
 
@@ -5083,58 +6272,7 @@ public class VoidCyanClient implements ClientModInitializer {
    }
 
    public static void renderWaypointHud(DrawContext context) {
-      MinecraftClient client = MinecraftClient.getInstance();
-      if (client.player != null && client.world != null) {
-         if (client.currentScreen == null) {
-            List<WaypointManager.Waypoint> waypoints = WaypointManager.waypoints;
-            if (!waypoints.isEmpty()) {
-               String currentDim = client.world.getRegistryKey().getValue().getPath();
-               int screenW = client.getWindow().getScaledWidth();
-               int screenH = client.getWindow().getScaledHeight();
-               Vec3d cameraPos = client.gameRenderer.getCamera().getCameraPos();
-
-               for (WaypointManager.Waypoint wp : waypoints) {
-                  if (wp.enabled && wp.dimension.equals(currentDim)) {
-                     double wpX = wp.x + 0.5;
-                     double wpY = wp.y + 1.05;
-                     double wpZ = wp.z + 0.5;
-                     double dist = Math.sqrt(
-                        (wpX - cameraPos.x) * (wpX - cameraPos.x) + (wpY - cameraPos.y) * (wpY - cameraPos.y) + (wpZ - cameraPos.z) * (wpZ - cameraPos.z)
-                     );
-                     Vec3d projected = client.gameRenderer.project(new Vec3d(wpX, wpY, wpZ));
-                     if (!(projected.z <= 0.0) && !(projected.z > 1.0)) {
-                        int screenX = (int)((projected.x * 0.5 + 0.5) * screenW);
-                        int screenY = (int)((1.0 - (projected.y * 0.5 + 0.5)) * screenH);
-                        if (screenX >= -40 && screenX <= screenW + 40 && screenY >= -40 && screenY <= screenH + 40) {
-                           int boxSize = 20;
-                           int boxX = screenX - boxSize / 2;
-                           int boxY = screenY - boxSize / 2;
-                           int tintColor = 0xFF000000 | wp.color & 16777215;
-                           boolean useCustomIcon = wp.iconItem != null && !wp.iconItem.isBlank() && !wp.iconItem.equals("minecraft:compass");
-                           if (useCustomIcon) {
-                              ItemStack iconStack = WaypointManager.getIconStack(wp.iconItem);
-                              context.drawItemWithoutEntity(iconStack, screenX - 8, screenY - 8);
-                           } else {
-                              context.fill(boxX - 1, boxY - 1, boxX + boxSize + 1, boxY + boxSize + 1, -16777216);
-                              context.fill(boxX, boxY, boxX + boxSize, boxY + boxSize, -1073741824);
-                              String letter = wp.name != null && !wp.name.isEmpty() ? String.valueOf(Character.toUpperCase(wp.name.charAt(0))) : "?";
-                              int letterW = client.textRenderer.getWidth(Text.literal(letter));
-                              context.drawText(client.textRenderer, Text.literal(letter), boxX + (boxSize - letterW) / 2, boxY + 6, -1, false);
-                           }
-
-                           if (wp.showLabel) {
-                              String distText = "[" + (dist < 1000.0 ? String.format("%.0fm", dist) : String.format("%.1fkm", dist / 1000.0)) + "]";
-                              int distW = client.textRenderer.getWidth(Text.literal(distText));
-                              int labelY = useCustomIcon ? screenY + 10 : boxY + boxSize + 2;
-                              context.drawTextWithShadow(client.textRenderer, Text.literal(distText), screenX - distW / 2, labelY, tintColor);
-                           }
-                        }
-                     }
-                  }
-               }
-            }
-         }
-      }
+      WaypointRenderer.renderHud(context);
    }
 
    public static void renderChatHeads(DrawContext context) {

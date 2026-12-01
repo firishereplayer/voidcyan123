@@ -23,7 +23,7 @@ public class ClientConnectionMixin {
    )
    private void voidcyan$onSend(Packet<?> packet, CallbackInfo ci) {
       MinecraftClient mc = MinecraftClient.getInstance();
-      if (mc.player != null) {
+      if (mc.player != null && DropPreventionManager.isActive()) {
          if (packet instanceof PlayerActionC2SPacket actionPacket) {
             if (actionPacket.getAction() == Action.DROP_ITEM || actionPacket.getAction() == Action.DROP_ALL_ITEMS) {
                ItemStack stack = mc.player.getMainHandStack();
@@ -36,7 +36,11 @@ public class ClientConnectionMixin {
             if (clickPacket.slot() == -999) {
                stack = mc.player.currentScreenHandler.getCursorStack();
             } else {
-               stack = mc.player.currentScreenHandler.getSlot(clickPacket.slot()).getStack();
+               int slotIndex = clickPacket.slot();
+               if (slotIndex < 0 || slotIndex >= mc.player.currentScreenHandler.slots.size()) {
+                  return;
+               }
+               stack = mc.player.currentScreenHandler.getSlot(slotIndex).getStack();
             }
 
             if (DropPreventionManager.shouldPreventDrop(stack)) {

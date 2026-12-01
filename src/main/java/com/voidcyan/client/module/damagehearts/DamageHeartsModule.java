@@ -24,17 +24,17 @@ public class DamageHeartsModule {
    public static float fadeTime = 2.0F;
    public static float lifetime = 2.5F;
    public static float rotationSpeed = 2.0F;
-   public static float movementSpeed = 0.02F;
-   public static boolean distanceScaling = true;
    public static float renderDistance = 64.0F;
-   public static boolean glowEnabled = true;
-   public static boolean critGlowEnabled = true;
    public static boolean rainbowMode = false;
    public static int normalColor = -65536;
    public static int explosionColor = -5635841;
    public static int magicColor = -16711681;
    public static int poisonColor = -16711936;
    public static boolean showNumeric = false;
+   public static boolean showHearts = true;
+   /** Index into HitNumberRenderer.STYLES. */
+   public static int numberStyle = 0;
+   public static float numberScale = 1.0F;
    public static int combineDelayMs = 150;
    public static boolean goldenHeartsMode = true;
    private static long lastDamageTime = 0L;
@@ -81,6 +81,22 @@ public class DamageHeartsModule {
       Vec3d spawnPos = new Vec3d(bodyX, bodyY, bodyZ);
       int wholeHearts = (int)hearts;
       float fractionalHeart = hearts - wholeHearts;
+
+      if (showNumeric) {
+         // One number for the whole hit, a little above where the hearts burst out. It only spreads sideways
+         // (across your view), so one hit never ends up behind another in depth
+         float yaw = (float)Math.toRadians(net.minecraft.client.MinecraftClient.getInstance().gameRenderer.getCamera().getYaw());
+         double side = (Math.random() - 0.5) * 0.5;
+         Vec3d at = new Vec3d(entity.getX() + Math.cos(yaw) * side, bodyY + 0.25, entity.getZ() + Math.sin(yaw) * side);
+         FloatingHeart num = new FloatingHeart(at, hearts, color, isCrit);
+         num.number = true;
+         num.scale = 1.0F;
+         num.velocity = new Vec3d(0.0, 0.07, 0.0);
+         num.lifetime = lifetime * 1000.0F;
+         heartManager.addHeart(num);
+      }
+
+      if (!showHearts) return;
 
       for (int i = 0; i < wholeHearts; i++) {
          Vec3d offset = new Vec3d((Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.3);
@@ -132,7 +148,10 @@ public class DamageHeartsModule {
    }
 
    private static boolean shouldShowFor(Entity entity) {
-      if (VoidCyanClient.isBotOrFloatingText(entity)) {
+      // /fakeplayer dummies aren't in the tab list, so Anti Bot would hide them, but they exist to be hit
+      if (com.voidcyan.client.module.FakePlayers.isFake(entity)) {
+         return showPlayers;
+      } else if (VoidCyanClient.isBotOrFloatingText(entity)) {
          return false;
       } else if (entity instanceof PlayerEntity) {
          return showPlayers;

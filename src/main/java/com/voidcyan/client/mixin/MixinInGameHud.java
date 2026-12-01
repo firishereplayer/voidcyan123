@@ -127,11 +127,15 @@ public class MixinInGameHud {
       VoidCyanClient.sbCurMinY = Math.min(VoidCyanClient.sbCurMinY, y);
       VoidCyanClient.sbCurMaxX = Math.max(VoidCyanClient.sbCurMaxX, x + textRenderer.getWidth(text));
       VoidCyanClient.sbCurMaxY = Math.max(VoidCyanClient.sbCurMaxY, y + 9);
-      instance.drawText(textRenderer, text, x, y, color, shadow);
+      // HUD Animations: numbers that just changed roll / count / pop into place
+      if (!com.voidcyan.client.module.HudAnim.scoreText(instance, textRenderer, text, x, y, color, shadow)) {
+         instance.drawText(textRenderer, text, x, y, color, shadow);
+      }
    }
 
    @Inject(method = "renderScoreboardSidebar(Lnet/minecraft/client/gui/DrawContext;Lnet/minecraft/scoreboard/ScoreboardObjective;)V", at = @At("HEAD"))
    private void onScoreboardHead(DrawContext context, ScoreboardObjective objective, CallbackInfo ci) {
+      com.voidcyan.client.module.HudAnim.scoreFrameStart();
       VoidCyanClient.sbCurMinX = Integer.MAX_VALUE;
       VoidCyanClient.sbCurMinY = Integer.MAX_VALUE;
       VoidCyanClient.sbCurMaxX = Integer.MIN_VALUE;
@@ -139,6 +143,15 @@ public class MixinInGameHud {
       if (VoidCyanClient.isScoreboardEnabled) {
          context.getMatrices().pushMatrix();
          context.getMatrices().translate(VoidCyanClient.scoreboardOffsetX, VoidCyanClient.scoreboardOffsetY);
+         // Scale around the scoreboard's top-left corner (where it was last frame), so it stays where you put it
+         float s = VoidCyanClient.scoreboardScale;
+         if (s != 1.0F) {
+            int ax = VoidCyanClient.sbKnown ? VoidCyanClient.sbMinX : context.getScaledWindowWidth() - 103;
+            int ay = VoidCyanClient.sbKnown ? VoidCyanClient.sbMinY : context.getScaledWindowHeight() / 2 - 45;
+            context.getMatrices().translate(ax, ay);
+            context.getMatrices().scale(s, s);
+            context.getMatrices().translate(-ax, -ay);
+         }
       }
    }
 

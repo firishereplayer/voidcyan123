@@ -6,12 +6,11 @@ import net.minecraft.client.gui.DrawContext;
 import org.lwjgl.glfw.GLFW;
 
 public class MouseStrokesRenderer {
-   private static final long RESET_TIMEOUT_MS = 5000L;
    private static float cursorX = 30.0F;
    private static float cursorY = 30.0F;
    private static float lastYaw = Float.NaN;
    private static float lastPitch = Float.NaN;
-   private static long lastMouseMoveTime = System.currentTimeMillis();
+   private static long lastFrameNanos = 0L;
 
    private MouseStrokesRenderer() {
    }
@@ -38,12 +37,10 @@ public class MouseStrokesRenderer {
                   int mouseY = (int)(rawMouseY / scaleY);
 
                   if (client.currentScreen != null) {
-                     // In a menu the dot follows the real cursor; that counts as activity.
-                     lastMouseMoveTime = System.currentTimeMillis();
+                     // In a menu the dot follows the real cursor.
                      cursorX = (float)((double)mouseX / scaledWidth * 60.0);
                      cursorY = (float)((double)mouseY / scaledHeight * 60.0);
                   } else if (client.player != null) {
-                     long now = System.currentTimeMillis();
                      float yaw = client.player.getYaw();
                      float pitch = client.player.getPitch();
                      if (Float.isNaN(lastYaw)) {
@@ -64,22 +61,17 @@ public class MouseStrokesRenderer {
                      lastYaw = yaw;
                      lastPitch = pitch;
 
-                     // Any real movement counts as activity and keeps tracking alive.
-                     if (Math.abs(dYaw) > 0.001F || Math.abs(dPitch) > 0.001F) {
-                        lastMouseMoveTime = now;
-                     }
-
-                     if (now - lastMouseMoveTime > RESET_TIMEOUT_MS) {
-                        // Idle: ease the dot back to center once, but stay live —
-                        // the moment the mouse moves again tracking resumes.
-                        cursorX += (30.0F - cursorX) * 0.15F;
-                        cursorY += (30.0F - cursorY) * 0.15F;
-                        if (Math.abs(cursorX - 30.0F) < 0.3F) cursorX = 30.0F;
-                        if (Math.abs(cursorY - 30.0F) < 0.3F) cursorY = 30.0F;
-                     } else {
-                        cursorX += dYaw * VoidCyanClient.mouseStrokesSensitivity;
-                        cursorY += dPitch * VoidCyanClient.mouseStrokesSensitivity;
-                     }
+                     // The dot shows how you are moving right now: each turn nudges it and it springs back to the
+                     // centre, so steady aiming never pins it to the edge (old version added every degree forever).
+                     long nanos = System.nanoTime();
+                     float dt = lastFrameNanos == 0L ? 0.016F : Math.min(0.1F, (nanos - lastFrameNanos) / 1.0E9F);
+                     lastFrameNanos = nanos;
+                     float k = VoidCyanClient.mouseStrokesSensitivity * 0.15F;
+                     cursorX += dYaw * k;
+                     cursorY += dPitch * k;
+                     float keep = (float)Math.pow(0.82, dt * 60.0);
+                     cursorX = 30.0F + (cursorX - 30.0F) * keep;
+                     cursorY = 30.0F + (cursorY - 30.0F) * keep;
                   } else {
                      cursorX = 30.0F;
                      cursorY = 30.0F;

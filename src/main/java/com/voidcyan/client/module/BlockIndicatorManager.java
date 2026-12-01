@@ -13,7 +13,6 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.BlockPos;
 
 public final class BlockIndicatorManager {
-   private static final int GAP = 4;
    public static int maxWidth = 180;
    public static BlockIndicatorManager.IconMode iconMode = BlockIndicatorManager.IconMode.BLOCK;
    public static String customIconItem = "minecraft:grass_block";

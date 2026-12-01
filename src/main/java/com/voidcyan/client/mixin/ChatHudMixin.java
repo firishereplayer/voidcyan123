@@ -6,6 +6,8 @@ import com.voidcyan.client.util.NameReplacer;
 import java.util.List;
 import net.minecraft.client.gui.hud.ChatHud;
 import net.minecraft.client.gui.hud.ChatHudLine;
+import net.minecraft.client.gui.hud.MessageIndicator;
+import net.minecraft.network.message.MessageSignatureData;
 import net.minecraft.text.Text;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -25,8 +27,12 @@ public class ChatHudMixin {
    private static String lastMessage = "";
    private static int repeatCount = 1;
 
-   @Inject(method = "addMessage(Lnet/minecraft/text/Text;)V", at = @At("HEAD"), cancellable = true)
-   private void onAddMessage(Text message, CallbackInfo ci) {
+   @Inject(
+      method = "addMessage(Lnet/minecraft/text/Text;Lnet/minecraft/network/message/MessageSignatureData;Lnet/minecraft/client/gui/hud/MessageIndicator;)V",
+      at = @At("HEAD"),
+      cancellable = true
+   )
+   private void onAddMessage(Text message, MessageSignatureData signature, MessageIndicator indicator, CallbackInfo ci) {
       if (!VoidCyanClient.isChatModuleEnabled) return;
       String plain = message.getString();
       String sender = VoidCyanClient.extractChatSender(plain);
@@ -41,14 +47,19 @@ public class ChatHudMixin {
       }
    }
 
-   @Inject(method = "clear", at = @At("HEAD"), cancellable = true)
-   private void keepChatOnRejoin(boolean clearHistory, CallbackInfo ci) {
-      if (VoidCyanClient.isChatPersistEnabled) ci.cancel();
-   }
-
-   @ModifyConstant(method = "addMessage(Lnet/minecraft/client/gui/hud/ChatHudLine;)V", constant = @Constant(intValue = 100))
+   @ModifyConstant(method = {"addMessage(Lnet/minecraft/client/gui/hud/ChatHudLine;)V", "addVisibleMessage"}, constant = @Constant(intValue = 100))
    private int modifyMaxMessages(int original) {
       return VoidCyanClient.isChatModuleEnabled && VoidCyanClient.isChatUnlimitedHistoryEnabled ? 100000 : original;
+   }
+
+   /** Shared waypoints in chat get a clickable [+ Add] (every message passes through this overload once). */
+   @ModifyVariable(
+      method = "addMessage(Lnet/minecraft/text/Text;Lnet/minecraft/network/message/MessageSignatureData;Lnet/minecraft/client/gui/hud/MessageIndicator;)V",
+      at = @At("HEAD"),
+      argsOnly = true
+   )
+   private Text voidcyan$waypointButton(Text message) {
+      return com.voidcyan.client.module.WaypointShare.decorate(message);
    }
 
    @ModifyVariable(
@@ -81,13 +92,28 @@ public class ChatHudMixin {
          }
       }
 
-      if (VoidCyanClient.isPeerNickEnabled && !VoidCyanClient.peerNicknames.isEmpty()) {
-         for (String pair : VoidCyanClient.peerNicknames.split(",")) {
-            int i = pair.indexOf('=');
-            if (i > 0 && i < pair.length() - 1) message = NameReplacer.replaceName(message, pair.substring(0, i).trim(), pair.substring(i + 1).trim());
-         }
-      }
+      for (String[] pair : VoidCyanClient.peerNickPairs()) message = NameReplacer.replaceName(message, pair[0], pair[1]);
 
       return NameReplacer.replaceInText(message);
+   }
+
+   /** Chat+: timestamp, mention highlight and click to copy. Declared after modifyChatMessage so repeat stacking compares the bare text. */
+   @ModifyVariable(
+      method = "addMessage(Lnet/minecraft/text/Text;Lnet/minecraft/network/message/MessageSignatureData;Lnet/minecraft/client/gui/hud/MessageIndicator;)V",
+      at = @At("HEAD"),
+      argsOnly = true
+   )
+   private Text voidcyan$chatPlus(Text message) {
+      return com.voidcyan.client.module.ChatPlus.decorate(message);
+   }
+
+   /** Chat+: the side bar on lines that mention you (set on the stored line, so it survives the chat re-wrapping). */
+   @ModifyVariable(
+      method = {"addVisibleMessage", "addMessage(Lnet/minecraft/client/gui/hud/ChatHudLine;)V"},
+      at = @At("HEAD"),
+      argsOnly = true
+   )
+   private ChatHudLine voidcyan$mentionBar(ChatHudLine line) {
+      return com.voidcyan.client.module.ChatPlus.markLine(line);
    }
 }

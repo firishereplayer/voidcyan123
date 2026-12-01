@@ -32,37 +32,38 @@ public class MixinCustomCrosshair {
       int screenH = client.getWindow().getScaledHeight();
       int cx = screenW / 2;
       int cy = screenH / 2;
-      int r = VoidCyanClient.crosshairRed;
-      int g = VoidCyanClient.crosshairGreen;
-      int b = VoidCyanClient.crosshairBlue;
-      int a = VoidCyanClient.crosshairAlpha;
-      int color = a << 24 | r << 16 | g << 8 | b;
-      int size = VoidCyanClient.crosshairSize;
-      int thick = Math.max(1, VoidCyanClient.crosshairThickness);
-      switch (VoidCyanClient.crosshairStyle) {
-         case 0:
-            context.fill(cx - size, cy - thick / 2, cx + size + 1, cy + thick / 2 + 1, color);
-            context.fill(cx - thick / 2, cy - size, cx + thick / 2 + 1, cy + size + 1, color);
-            if (VoidCyanClient.crosshairDot) {
-               context.fill(cx - 1, cy - 1, cx + 2, cy + 2, color);
-            }
-            break;
-         case 1:
-            context.fill(cx - thick, cy - thick, cx + thick + 1, cy + thick + 1, color);
-            break;
-         case 2:
-            int radius = size;
-
-            for (int angle = 0; angle < 360; angle += 5) {
-               double rad = Math.toRadians(angle);
-               int px = cx + (int)(Math.cos(rad) * radius);
-               int py = cy + (int)(Math.sin(rad) * radius);
-               context.fill(px - thick, py - thick, px + thick + 1, py + thick + 1, color);
-            }
-
-            if (VoidCyanClient.crosshairDot) {
-               context.fill(cx - 1, cy - 1, cx + 2, cy + 2, color);
-            }
+      if (VoidCyanClient.crosshairElytra) drawElytra(context, client, cx, cy);
+      // Aiming at a player / crystal, cart or charged anchor / a picked mob: that group's own crosshair
+      com.voidcyan.client.module.CrosshairTargets.Group target = com.voidcyan.client.module.CrosshairTargets.current(client);
+      if (target != null) {
+         com.voidcyan.client.module.CrosshairStyle.drawTarget(context, cx, cy, target);
+         return;
       }
+      com.voidcyan.client.module.CrosshairStyle.draw(context, cx, cy);
+   }
+
+   /** Elytra indicator: while gliding, a small elytra and its durability under the crosshair (red and blinking when nearly broken). */
+   private static void drawElytra(DrawContext context, MinecraftClient client, int cx, int cy) {
+      if (client.player == null || !client.player.isGliding()) return;
+      net.minecraft.item.ItemStack chest = client.player.getEquippedStack(net.minecraft.entity.EquipmentSlot.CHEST);
+      if (chest.isEmpty()) return;
+      int y = cy + 14;
+      context.getMatrices().pushMatrix();
+      context.getMatrices().translate(cx - 4.0F, (float)y);
+      context.getMatrices().scale(0.5F, 0.5F);
+      context.drawItem(chest, 0, 0);
+      context.getMatrices().popMatrix();
+      if (!chest.isDamageable()) return;
+      int left = chest.getMaxDamage() - chest.getDamage();
+      int pct = left * 100 / Math.max(1, chest.getMaxDamage());
+      int col = pct > 50 ? 0xFF6CFF6C : pct > 20 ? 0xFFFFD040 : 0xFFFF4A4A;
+      // Blinks in the last 10%
+      if (pct <= 10 && System.currentTimeMillis() / 300L % 2L == 0L) col = 0xFFFFFFFF;
+      String t = pct + "%";
+      context.getMatrices().pushMatrix();
+      context.getMatrices().translate(cx - client.textRenderer.getWidth(t) * 0.35F, y + 10.0F);
+      context.getMatrices().scale(0.7F, 0.7F);
+      context.drawTextWithShadow(client.textRenderer, t, 0, 0, col);
+      context.getMatrices().popMatrix();
    }
 }

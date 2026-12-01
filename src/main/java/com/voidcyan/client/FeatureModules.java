@@ -144,13 +144,15 @@ public final class FeatureModules {
    public static int chunkColor = 0x00F5FF;
 
    // ---- Block overlay
-   /** 0 = all edges, 1 = only air-exposed edges/faces. */
+   /** 0 = all edges, 1 = only air-exposed edges/faces, 2 = normal (the block's real outline, hidden behind it like vanilla's). */
    public static int overlayMode = 1;
    public static boolean overlayOutline = true;
    public static boolean overlayFill = true;
    public static int overlayOutlineColor = 0xFFFFFF;
    public static int overlayFillColor = 0xFFFFFF;
    public static int overlayFillAlpha = 40;
+   /** Block Overlay fill pattern, an index into OverlayFills.STYLES (0 = Solid). */
+   public static int overlayFillStyle = 0;
    public static float overlayThickness = 2.0F;
    public static boolean overlayGlow = true;
 
@@ -165,6 +167,44 @@ public final class FeatureModules {
       "entity.arrow.hit_player", "entity.player.attack.crit", "block.bell.use"
    };
    public static int hitSound = 0;
+   /** Your own hit sound (a file in .minecraft/voidcyan/hitsounds); empty = the built-in one above. */
+   public static String hitSoundFile = "";
+   public static final com.voidcyan.client.util.CustomSound HIT_SOUNDS = new com.voidcyan.client.util.CustomSound("hitsounds", "Pick a hit sound");
+
+   /** Built-in hit sounds, then your files. */
+   public static String[] hitSoundOptions() {
+      String[] files = HIT_SOUNDS.files();
+      String[] all = java.util.Arrays.copyOf(HIT_SOUND_NAMES, HIT_SOUND_NAMES.length + files.length);
+      System.arraycopy(files, 0, all, HIT_SOUND_NAMES.length, files.length);
+      return all;
+   }
+
+   public static String hitSoundLabel() {
+      return HIT_SOUNDS.file(hitSoundFile) != null ? hitSoundFile : HIT_SOUND_NAMES[Math.max(0, Math.min(HIT_SOUND_NAMES.length - 1, hitSound))];
+   }
+
+   public static void setHitSound(String name) {
+      for (int k = 0; k < HIT_SOUND_NAMES.length; k++) {
+         if (HIT_SOUND_NAMES[k].equals(name)) {
+            hitSound = k;
+            hitSoundFile = "";
+            return;
+         }
+      }
+      hitSoundFile = name;
+   }
+
+   /** Plays the chosen hit sound (also the preview in settings). */
+   public static void playHitSound() {
+      MinecraftClient mc = MinecraftClient.getInstance();
+      java.io.File f = HIT_SOUNDS.file(hitSoundFile);
+      if (f != null) {
+         HIT_SOUNDS.play(f, hitVolume * mc.options.getSoundVolume(net.minecraft.sound.SoundCategory.MASTER), hitPitch);
+         return;
+      }
+      SoundEvent se = Registries.SOUND_EVENT.get(Identifier.of("minecraft", HIT_SOUND_IDS[Math.max(0, Math.min(HIT_SOUND_IDS.length - 1, hitSound))]));
+      if (se != null) mc.getSoundManager().play(PositionedSoundInstance.ui(se, hitPitch, hitVolume));
+   }
    public static float hitVolume = 1.0F;
    public static float hitPitch = 1.2F;
 
@@ -176,6 +216,9 @@ public final class FeatureModules {
    /** 0 = vanilla, 1 = no fog, 2 = custom distance. */
    public static int fogMode = 1;
    public static int fogDistance = 160;
+   /** Fog Changer color: replaces the fog (and the sky behind it) with fogColor. */
+   public static boolean fogColorOn = false;
+   public static int fogColor = 0x9AB8E8;
 
    // ---- Motion blur
    public static float blurStrength = 5.0F;
@@ -248,11 +291,13 @@ public final class FeatureModules {
       overlayOutlineColor = i(p, "fm.ovOutlineColor", 0xFFFFFF);
       overlayFillColor = i(p, "fm.ovFillColor", 0xFFFFFF);
       overlayFillAlpha = i(p, "fm.ovFillAlpha", 40);
+      overlayFillStyle = Math.max(0, Math.min(OverlayFills.STYLES.length - 1, i(p, "fm.ovFillStyle", 0)));
       overlayThickness = f(p, "fm.ovThickness", 2.0F);
       overlayGlow = b(p, "fm.ovGlow", true);
       blockHitAmount = f(p, "fm.blockHit", 1.0F);
       critMultiplier = i(p, "fm.critMult", 3);
       hitSound = i(p, "fm.hitSound", 0);
+      hitSoundFile = p.getProperty("fm.hitSoundFile", "");
       hitVolume = f(p, "fm.hitVolume", 1.0F);
       hitPitch = f(p, "fm.hitPitch", 1.2F);
       trajBow = b(p, "fm.trajBow", true);
@@ -262,6 +307,8 @@ public final class FeatureModules {
       trajColor = i(p, "fm.trajColor", 0x55FF99);
       fogMode = i(p, "fm.fogMode", 1);
       fogDistance = i(p, "fm.fogDist", 160);
+      fogColorOn = b(p, "fm.fogColorOn", false);
+      fogColor = i(p, "fm.fogColor", 0x9AB8E8) & 0xFFFFFF;
       blurStrength = f(p, "fm.blur", 5.0F);
       tipDurability = b(p, "fm.tipDur", true);
       tipComponents = b(p, "fm.tipComp", true);
@@ -303,11 +350,13 @@ public final class FeatureModules {
       p.setProperty("fm.ovOutlineColor", String.valueOf(overlayOutlineColor));
       p.setProperty("fm.ovFillColor", String.valueOf(overlayFillColor));
       p.setProperty("fm.ovFillAlpha", String.valueOf(overlayFillAlpha));
+      p.setProperty("fm.ovFillStyle", String.valueOf(overlayFillStyle));
       p.setProperty("fm.ovThickness", String.valueOf(overlayThickness));
       p.setProperty("fm.ovGlow", String.valueOf(overlayGlow));
       p.setProperty("fm.blockHit", String.valueOf(blockHitAmount));
       p.setProperty("fm.critMult", String.valueOf(critMultiplier));
       p.setProperty("fm.hitSound", String.valueOf(hitSound));
+      p.setProperty("fm.hitSoundFile", hitSoundFile);
       p.setProperty("fm.hitVolume", String.valueOf(hitVolume));
       p.setProperty("fm.hitPitch", String.valueOf(hitPitch));
       p.setProperty("fm.trajBow", String.valueOf(trajBow));
@@ -317,6 +366,8 @@ public final class FeatureModules {
       p.setProperty("fm.trajColor", String.valueOf(trajColor));
       p.setProperty("fm.fogMode", String.valueOf(fogMode));
       p.setProperty("fm.fogDist", String.valueOf(fogDistance));
+      p.setProperty("fm.fogColorOn", String.valueOf(fogColorOn));
+      p.setProperty("fm.fogColor", String.valueOf(fogColor));
       p.setProperty("fm.blur", String.valueOf(blurStrength));
       p.setProperty("fm.tipDur", String.valueOf(tipDurability));
       p.setProperty("fm.tipComp", String.valueOf(tipComponents));
@@ -490,10 +541,7 @@ public final class FeatureModules {
    public static void onAttack(PlayerEntity attacker, World world, Entity target) {
       MinecraftClient mc = MinecraftClient.getInstance();
       if (mc.player == null || attacker != mc.player || world == null || !world.isClient() || target == null) return;
-      if (on[HITSND]) {
-         SoundEvent se = Registries.SOUND_EVENT.get(Identifier.of("minecraft", HIT_SOUND_IDS[Math.max(0, Math.min(HIT_SOUND_IDS.length - 1, hitSound))]));
-         if (se != null) mc.getSoundManager().play(PositionedSoundInstance.ui(se, hitPitch, hitVolume));
-      }
+      if (on[HITSND]) playHitSound();
 
       if (on[CRIT] && critMultiplier > 1 && isCrit(attacker)) {
          java.util.Random r = new java.util.Random();
@@ -591,6 +639,17 @@ public final class FeatureModules {
          if (si != null) lastServer = si;
       });
       ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
+         if (screen instanceof TitleScreen) {
+            com.voidcyan.client.module.Onboarding.onTitle(client, screen);
+            ScreenEvents.afterRender(screen).register((s, ctx, mx, my, delta) -> {
+               // The custom main menu draws its own title and logo
+               if (VoidCyanClient.menuLogoCorner > 0 && !com.voidcyan.client.menu.MainMenu.active()) com.voidcyan.client.module.WatermarkManager.renderCorner(ctx, VoidCyanClient.menuLogoCorner);
+            });
+         } else if (client.world != null) {
+            // Always on (even with the HUD watermark off): in game the watermark shows on every open menu (inventory, containers, chat, VoidCyan GUIs...), drawn on top.
+            ScreenEvents.afterRender(screen).register((s, ctx, mx, my, delta) -> VoidCyanClient.renderWatermark(ctx));
+         }
+
          if (screen instanceof HandledScreen<?>) {
             ScreenMouseEvents.allowMouseScroll(screen).register((s, mx, my, hx, vy) -> !scrollTooltip(vy));
          }

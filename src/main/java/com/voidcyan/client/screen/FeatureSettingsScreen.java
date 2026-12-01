@@ -47,25 +47,16 @@ public class FeatureSettingsScreen extends BaseSettingsScreen {
                FeatureModules.dayClock24h = v;
                this.dirty();
             });
-            this.addSlider("Scale", 0.5F, 2.0F, () -> FeatureModules.dayScale, v -> {
-               FeatureModules.dayScale = v;
-               this.dirty();
-            });
          }
          case "Direction HUD" -> {
             this.addBoolean("Show Yaw / Pitch", () -> FeatureModules.dirShowAngles, v -> {
                FeatureModules.dirShowAngles = v;
                this.dirty();
             });
-            this.addSlider("Scale", 0.5F, 2.0F, () -> FeatureModules.dirScale, v -> {
-               FeatureModules.dirScale = v;
-               this.dirty();
-            });
          }
-         case "Height Limit" -> this.addSlider("Scale", 0.5F, 2.0F, () -> FeatureModules.hlScale, v -> {
-            FeatureModules.hlScale = v;
-            this.dirty();
-         });
+         case "Height Limit" -> {
+            // Its only option was its size, which Edit HUD sets
+         }
          case "Chunk Borders" -> {
             this.addIntSlider("Radius (chunks)", 0, 4, () -> FeatureModules.chunkRadius, v -> {
                FeatureModules.chunkRadius = v;
@@ -81,8 +72,9 @@ public class FeatureSettingsScreen extends BaseSettingsScreen {
             });
          }
          case "Block Overlay" -> {
-            this.addEnum("Mode", new String[]{"All edges", "Air-exposed only"}, () -> FeatureModules.overlayMode, v -> {
-               FeatureModules.overlayMode = v;
+            // Normal first in the list; saved values stay 0 = all edges, 1 = air-exposed, 2 = normal
+            this.addEnum("Mode", new String[]{"Normal", "All edges", "Air-exposed only"}, () -> (FeatureModules.overlayMode + 1) % 3, v -> {
+               FeatureModules.overlayMode = (v + 2) % 3;
                this.dirty();
             });
             this.addBoolean("Outline", () -> FeatureModules.overlayOutline, v -> {
@@ -105,11 +97,16 @@ public class FeatureSettingsScreen extends BaseSettingsScreen {
                FeatureModules.overlayFill = v;
                this.dirty();
             });
+            this.addEnum("Fill Style", com.voidcyan.client.OverlayFills.STYLES, () -> FeatureModules.overlayFillStyle, v -> {
+               FeatureModules.overlayFillStyle = v;
+               this.dirty();
+            });
             this.addColorPicker("Fill Color", () -> 0xFF000000 | FeatureModules.overlayFillColor, v -> {
                FeatureModules.overlayFillColor = v & 0xFFFFFF;
                this.dirty();
             });
-            this.addIntSlider("Fill Opacity", 0, 255, () -> FeatureModules.overlayFillAlpha, v -> {
+            this.shownIf(() -> FeatureModules.overlayFillStyle == 0);
+            this.addTransparency("Fill Transparency", 0, 255, () -> FeatureModules.overlayFillAlpha, v -> {
                FeatureModules.overlayFillAlpha = v;
                this.dirty();
             });
@@ -123,10 +120,17 @@ public class FeatureSettingsScreen extends BaseSettingsScreen {
             this.dirty();
          });
          case "Hit Sounds" -> {
-            this.addEnum("Sound", FeatureModules.HIT_SOUND_NAMES, () -> FeatureModules.hitSound, v -> {
-               FeatureModules.hitSound = v;
+            this.addDropdown("Sound", FeatureModules::hitSoundOptions, FeatureModules::hitSoundLabel, v -> {
+               FeatureModules.setHitSound(v);
+               FeatureModules.playHitSound();
                this.dirty();
             });
+            this.addButton("Your Own Sound", "Pick File", () -> FeatureModules.HIT_SOUNDS.pick(name -> {
+               FeatureModules.setHitSound(name);
+               FeatureModules.playHitSound();
+               this.dirty();
+            }));
+            this.addButton("Hit Sounds Folder", "Open Folder", FeatureModules.HIT_SOUNDS::openFolder);
             this.addSlider("Volume", 0.1F, 2.0F, () -> FeatureModules.hitVolume, v -> {
                FeatureModules.hitVolume = v;
                this.dirty();
@@ -167,6 +171,16 @@ public class FeatureSettingsScreen extends BaseSettingsScreen {
                FeatureModules.fogDistance = v;
                this.dirty();
             });
+            this.shownIf(() -> FeatureModules.fogMode == 2);
+            this.addBoolean("Custom Color", () -> FeatureModules.fogColorOn, v -> {
+               FeatureModules.fogColorOn = v;
+               this.dirty();
+            });
+            this.addColorPicker("Fog Color", () -> FeatureModules.fogColor, v -> {
+               FeatureModules.fogColor = v & 0xFFFFFF;
+               this.dirty();
+            });
+            this.shownIf(() -> FeatureModules.fogColorOn);
          }
          case "Motion Blur" -> this.addSlider("Strength", 1.0F, 10.0F, () -> FeatureModules.blurStrength, v -> {
             FeatureModules.blurStrength = v;
@@ -199,10 +213,6 @@ public class FeatureSettingsScreen extends BaseSettingsScreen {
             });
             this.addBoolean("Highlight Pixel In World", () -> FeatureModules.pixelHighlight, v -> {
                FeatureModules.pixelHighlight = v;
-               this.dirty();
-            });
-            this.addSlider("Scale", 0.5F, 2.0F, () -> FeatureModules.plScale, v -> {
-               FeatureModules.plScale = v;
                this.dirty();
             });
          }

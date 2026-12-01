@@ -23,8 +23,8 @@ import net.minecraft.util.Identifier;
 
 public class WaypointManager {
    public static List<WaypointManager.Waypoint> waypoints = new ArrayList<>();
-   private static final File LEGACY_WAYPOINTS_FILE = new File("config/voidcyan_waypoints.json");
-   private static final File SERVERS_DIR = new File("config/voidcyan/servers");
+   private static final File LEGACY_WAYPOINTS_FILE = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("voidcyan_waypoints.json").toFile();
+   private static final File SERVERS_DIR = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("voidcyan/servers").toFile();
    private static final File LEGACY_MIGRATED_MARKER = new File(SERVERS_DIR, "_legacy_migrated.marker");
    private static String currentServerId = "default";
    private static boolean loadedForCurrentServer = false;
@@ -217,6 +217,29 @@ public class WaypointManager {
       }
    }
 
+   /** Removes by reference (the list in the screen is sorted, so indices don't match). */
+   public static void removeWaypoint(WaypointManager.Waypoint wp) {
+      if (waypoints.remove(wp)) saveWaypoints();
+   }
+
+   /** Adds a fully built waypoint (used by the waypoint screen). */
+   public static void addWaypoint(WaypointManager.Waypoint wp) {
+      ensureLoadedForActiveWorld();
+      waypoints.add(wp);
+      saveWaypoints();
+   }
+
+   /** "overworld" -> "Overworld", "the_nether" -> "Nether", "the_end" -> "End", others prettified. */
+   public static String dimensionLabel(String dim) {
+      if (dim == null || dim.isEmpty()) return "Unknown";
+      return switch (dim) {
+         case "overworld" -> "Overworld";
+         case "the_nether" -> "Nether";
+         case "the_end" -> "End";
+         default -> Character.toUpperCase(dim.charAt(0)) + dim.substring(1).replace('_', ' ');
+      };
+   }
+
    public static void saveWaypoints() {
       if (loadedForCurrentServer) {
          File waypointsFile = getWaypointsFile();
@@ -349,6 +372,10 @@ public class WaypointManager {
          + jsonString(wp.iconItem)
          + ",\"radius\":"
          + wp.radius
+         + ",\"showBeam\":"
+         + wp.showBeam
+         + ",\"showDistance\":"
+         + wp.showDistance
          + "}";
    }
 
@@ -412,7 +439,10 @@ public class WaypointManager {
       }
 
       int radius = parseIntField(json, "radius", 0);
-      return new WaypointManager.Waypoint(name, x, y, z, dimension, color, enabled, rtw, fillOp, outOp, slbl, sbk, iconItem, radius);
+      WaypointManager.Waypoint wp = new WaypointManager.Waypoint(name, x, y, z, dimension, color, enabled, rtw, fillOp, outOp, slbl, sbk, iconItem, radius);
+      wp.showBeam = parseBooleanField(json, "showBeam", true);
+      wp.showDistance = parseBooleanField(json, "showDistance", true);
+      return wp;
    }
 
    private static String parseStringField(String json, String key) {
@@ -515,6 +545,9 @@ public class WaypointManager {
       public boolean showBlockDisplay;
       public String iconItem;
       public int radius;
+      // Beacon-style beam up to the sky, and the distance under the marker
+      public boolean showBeam = true;
+      public boolean showDistance = true;
 
       public Waypoint(
          String name,

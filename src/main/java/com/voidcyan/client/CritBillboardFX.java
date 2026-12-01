@@ -346,7 +346,7 @@ public final class CritBillboardFX {
       "blue_comet", "blue_cross", "blue_star", "blue_swirl", "cyan_droplet",
       "golden_ring", "shadow_slash", "hellfire_burst", "electric_spark", "emerald_shard",
       "thunder_bolt", "frost_nova", "blood_impact", "void_rift", "holy_flash",
-      "toxic_burst", "crystal_shatter"
+      "toxic_burst", "crystal_shatter", "lightning_strike"
    };
 
    /** Signature ARGB color per preset (used for previews and GUI dots). */
@@ -369,6 +369,7 @@ public final class CritBillboardFX {
          case "holy_flash" -> 0xFFFFD700;
          case "toxic_burst" -> 0xFF39FF14;
          case "crystal_shatter" -> 0xFFCFFAFF;
+         case "lightning_strike" -> 0xFF9CC8FF;
          default -> 0xFF00F5FF;
       };
    }
@@ -393,6 +394,7 @@ public final class CritBillboardFX {
          case "holy_flash" -> "Holy Flash";
          case "toxic_burst" -> "Toxic Burst";
          case "crystal_shatter" -> "Crystal Shatter";
+         case "lightning_strike" -> "Lightning Strike";
          default -> shape;
       };
    }
@@ -448,6 +450,7 @@ public final class CritBillboardFX {
          case "holy_flash" -> holyFlash(x, y, z, argb);
          case "toxic_burst" -> toxicBurst(x, y, z, argb);
          case "crystal_shatter" -> crystalShatter(x, y, z, argb);
+         case "lightning_strike" -> lightningStrike(x, y, z, argb);
          default -> {
             return false;
          }
@@ -658,7 +661,125 @@ public final class CritBillboardFX {
             RNG.nextFloat() * 6.0F, rnd(-8.0F, 8.0F), 7.0F, 0.99F);
          if (s != null) s.streak = true;
       }
-   }   // ---- Thunder Bolt: white flash circle + cascading sparks raining down ----
+   }   // ---- Lightning Strike: jagged sky-to-target bolt (midpoint displacement), forks, re-strike flicker, ground arcs ----
+   private static List<double[]> jagged(double[] a, double[] b, double disp, int depth) {
+      if (depth == 0) return new ArrayList<>(List.of(a, b));
+      double[] m = {(a[0] + b[0]) / 2 + rnd(-disp, disp), (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 + rnd(-disp, disp)};
+      List<double[]> path = jagged(a, m, disp * 0.55, depth - 1);
+      path.removeLast();
+      path.addAll(jagged(m, b, disp * 0.55, depth - 1));
+      return path;
+   }
+
+   /** Lays dense glowing points along a path: bright white core, soft tinted glow, delayed copy for flicker. */
+   private static void strokePath(List<double[]> path, double width, float life, int tint) {
+      for (int i = 0; i + 1 < path.size(); i++) {
+         double[] a = path.get(i), b = path.get(i + 1);
+         double dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+         int n = Math.max(1, (int) Math.ceil(Math.sqrt(dx * dx + dy * dy + dz * dz) / (width * 0.35)));
+         for (int k = 0; k < n; k++) {
+            double t = (double) k / n;
+            double px = a[0] + dx * t, py = a[1] + dy * t, pz = a[2] + dz * t;
+            Spark core = spawn(px, py, pz, 0, 0, 0, life, width, width * 0.25, 0xFFFFFFFF, 0, 0, 0, 1.0);
+            if (core != null) core.fadeIn = 0.01F;
+            Spark glow = spawn(px, py, pz, 0, 0, 0, life * 1.35, width * 2.6, width * 1.2, withAlpha(tint, 0.35F), 0, 0, 0, 1.0);
+            if (glow != null) glow.fadeIn = 0.01F;
+            Spark again = spawn(px, py, pz, 0, 0, 0, life * 0.8, width * 0.8, width * 0.2, 0xFFEAF6FF, 0, 0, 0, 1.0);
+            if (again != null) {
+               again.fadeIn = 0.01F;
+               again.life = -0.11F; // second strike, same path, a beat later
+            }
+         }
+      }
+   }
+
+   private static void fork(List<double[]> parent, double width, float life, int tint, int level) {
+      int branches = level == 0 ? 6 : 2;
+      for (int i = 0; i < branches; i++) {
+         double[] from = parent.get((int) rnd(parent.size() * 0.12, parent.size() * 0.85));
+         double reach = level == 0 ? 3.0 : 1.4;
+         double[] to = {from[0] + rnd(-reach, reach), from[1] - rnd(reach * 0.5, reach * 1.2), from[2] + rnd(-reach, reach)};
+         List<double[]> sub = jagged(from, to, reach * 0.22, 4);
+         strokePath(sub, width, life * 0.8F, tint);
+         if (level < 1) fork(sub, width * 0.6, life * 0.8F, tint, level + 1);
+      }
+   }
+
+   /**
+    * Lightning Strike at real-lightning scale for World Environment: a bolt dropping from {@code height}
+    * blocks up with wide forks, a bright impact and ground arcs. Same look as the hit effect, sized for the sky.
+    */
+   public static void skyLightning(double x, double groundY, double z, int argb, double height) {
+      double[] top = {x + rnd(-height * 0.12, height * 0.12), groundY + height, z + rnd(-height * 0.12, height * 0.12)};
+      double[] hit = {x, groundY, z};
+      List<double[]> main = jagged(top, hit, height * 0.13, 7);
+      strokePath(main, 1.1, 0.45F, argb);
+      // Big forks off the upper two thirds, each with its own smaller forks.
+      for (int i = 0; i < 7; i++) {
+         double[] from = main.get((int) rnd(main.size() * 0.08, main.size() * 0.7));
+         double reach = height * rnd(0.12, 0.28);
+         double[] to = {from[0] + rnd(-reach, reach), from[1] - rnd(reach * 0.5, reach * 1.1), from[2] + rnd(-reach, reach)};
+         List<double[]> sub = jagged(from, to, reach * 0.2, 5);
+         strokePath(sub, 0.6, 0.38F, argb);
+         for (int j = 0; j < 2; j++) {
+            double[] f2 = sub.get((int) rnd(sub.size() * 0.2, sub.size() * 0.8));
+            double r2 = reach * 0.4;
+            strokePath(jagged(f2, new double[]{f2[0] + rnd(-r2, r2), f2[1] - rnd(r2 * 0.4, r2), f2[2] + rnd(-r2, r2)}, r2 * 0.2, 3), 0.34, 0.3F, argb);
+         }
+      }
+
+      // Impact: blinding core, wide tinted bloom, shockwave of streaks, ground arcs, rising sparks.
+      spawn(x, groundY + 0.5, z, 0, 0, 0, 0.25F, 3.0F, 7.0F, 0xFFFFFFFF, 0, 0, 0, 1.0);
+      spawn(x, groundY + 0.5, z, 0, 0, 0, 0.6F, 5.0F, 9.0F, withAlpha(argb, 0.3F), 0, 0, 0, 1.0);
+      for (int i = 0; i < 90; i++) {
+         double a = (double) i / 90 * Math.PI * 2.0;
+         Spark s = spawn(x + Math.cos(a) * 0.5, groundY + 0.2, z + Math.sin(a) * 0.5, Math.cos(a) * 16.0, rnd(0.0, 1.0), Math.sin(a) * 16.0,
+            rnd(0.3, 0.5), 0.2, 0.0, 0xFFFFFFFF, 0, 0, 0, 0.9);
+         if (s != null) s.streak = true;
+      }
+      for (int i = 0; i < 10; i++) {
+         double a = RNG.nextDouble() * Math.PI * 2.0, r = rnd(3.0, 7.0);
+         strokePath(jagged(new double[]{x, groundY + 0.1, z}, new double[]{x + Math.cos(a) * r, groundY + 0.1, z + Math.sin(a) * r}, 0.8, 4), 0.12, 0.3F, argb);
+      }
+      for (int i = 0; i < 110; i++) {
+         double a = RNG.nextDouble() * Math.PI * 2.0, sp = rnd(2.0, 9.0);
+         Spark s = spawn(x, groundY + 0.3, z, Math.cos(a) * sp, rnd(4.0, 14.0), Math.sin(a) * sp, rnd(0.5, 1.1), 0.12, 0.0,
+            withAlpha(RNG.nextBoolean() ? 0xFFFFFFFF : argb, 0.95F), RNG.nextFloat() * 3.0F, rnd(-4.0, 4.0), 12.0, 0.97);
+         if (s != null) s.streak = true;
+      }
+   }
+
+   private static void lightningStrike(double x, double y, double z, int argb) {
+      double[] top = {x + rnd(-0.8, 0.8), y + 8.0, z + rnd(-0.8, 0.8)};
+      double[] hit = {x, y - 0.6, z};
+      List<double[]> main = jagged(top, hit, 1.1, 6);
+      strokePath(main, 0.11, 0.34F, argb);
+      fork(main, 0.07, 0.34F, argb, 0);
+
+      // impact flash + shockwave ring
+      spawn(x, y, z, 0, 0, 0, 0.22F, 0.9F, 2.4F, 0xFFFFFFFF, 0, 0, 0, 1.0);
+      spawn(x, y, z, 0, 0, 0, 0.45F, 1.6F, 3.2F, withAlpha(argb, 0.3F), 0, 0, 0, 1.0);
+      for (int i = 0; i < 64; i++) {
+         double a = (double) i / 64 * Math.PI * 2.0;
+         Spark s = spawn(x + Math.cos(a) * 0.2, y - 0.5, z + Math.sin(a) * 0.2, Math.cos(a) * 7.0, rnd(0.0, 0.4), Math.sin(a) * 7.0,
+            rnd(0.28, 0.42), 0.09, 0.0, 0xFFFFFFFF, 0, 0, 0, 0.9);
+         if (s != null) s.streak = true;
+      }
+
+      // crackling arcs along the ground + rising sparks
+      for (int i = 0; i < 7; i++) {
+         double a = RNG.nextDouble() * Math.PI * 2.0, r = rnd(1.4, 2.6);
+         strokePath(jagged(new double[]{x, y - 0.55, z}, new double[]{x + Math.cos(a) * r, y - 0.55, z + Math.sin(a) * r}, 0.35, 3), 0.05, 0.26F, argb);
+      }
+      for (int i = 0; i < 70; i++) {
+         double a = RNG.nextDouble() * Math.PI * 2.0, sp = rnd(1.0, 4.5);
+         Spark s = spawn(x, y - 0.4, z, Math.cos(a) * sp, rnd(2.0, 7.0), Math.sin(a) * sp, rnd(0.35, 0.8), 0.05, 0.0,
+            withAlpha(RNG.nextBoolean() ? 0xFFFFFFFF : argb, 0.95F), RNG.nextFloat() * 3.0F, rnd(-4.0, 4.0), 9.0, 0.97);
+         if (s != null) s.streak = true;
+      }
+   }
+
+   // ---- Thunder Bolt: white flash circle + cascading sparks raining down ----
    private static void thunderBolt(double x, double y, double z, int argb) {
       // Big white impact circle at chest height — the core of the effect.
       spawn(x, y, z, 0, 0, 0, 0.30F, 0.55F, 1.6F, withAlpha(0xFFFFFFFF, 0.95F), 0.0F, 0.0F, 0.0F, 1.0F);

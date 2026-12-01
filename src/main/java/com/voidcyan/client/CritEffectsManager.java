@@ -32,7 +32,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class CritEffectsManager {
    public static boolean enabled = false;
 
-   private static final File EFFECTS_DIR = new File("config/voidcyan-crit-effects");
+   private static final File EFFECTS_DIR = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("voidcyan-crit-effects").toFile();
    private static final Gson GSON = new Gson();
    private static final Map<String, Effect> EFFECTS = new ConcurrentHashMap<>();
    private static long lastDirStamp = 0L;
@@ -487,6 +487,7 @@ public final class CritEffectsManager {
          electric_spark  short zig-zag static bolts
          emerald_shard   sharp green fragments flying out
          thunder_bolt    sky lightning bolt strikes the target + flash
+         lightning_strike  high-quality jagged bolt with forks, flicker, ground arcs
          frost_nova      icy ring expands + rising frost shards
          blood_impact    red spray + falling drips + mist
          void_rift       dark vortex implodes then collapses
@@ -573,6 +574,7 @@ public final class CritEffectsManager {
    // ================= Model playback (OBJ crit models) =================
 
    private static final List<ModelInstance> ACTIVE = new ArrayList<>();
+   private static final java.util.Set<String> MISSING_MODELS_LOGGED = new java.util.HashSet<>();
 
    public static final class ModelInstance {
       public final double x;
@@ -605,7 +607,8 @@ public final class CritEffectsManager {
          if (mc.world == null) return;
          ModelInstance inst = new ModelInstance(world, x, y, z, effect);
          if (inst.mesh == null) {
-            System.out.println("[VoidCyan] Crit model not found/empty: " + effect.model);
+            // Logged once per model, not on every crit
+            if (MISSING_MODELS_LOGGED.add(effect.model)) System.out.println("[VoidCyan] Crit model not found/empty: " + effect.model);
             return;
          }
          ACTIVE.add(inst);

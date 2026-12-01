@@ -15,8 +15,20 @@ public abstract class HandledScreenMixin {
    @Shadow
    protected Slot focusedSlot;
 
-   @Inject(method = "render", at = @At("TAIL"))
-   private void onRenderTail(DrawContext context, int mouseX, int mouseY, float delta, CallbackInfo ci) {
-      ShulkerPreviewManager.render(context, this.focusedSlot == null ? null : this.focusedSlot.getStack(), mouseX, mouseY);
+   @Inject(method = "removed", at = @At("HEAD"))
+   private void onRemoved(CallbackInfo ci) {
+      ShulkerPreviewManager.clearLock();
    }
+
+   /** Every container screen draws its tooltip last (the player inventory skips render(), so the preview goes here). */
+   @Inject(method = "drawMouseoverTooltip", at = @At("HEAD"), cancellable = true)
+   private void voidcyan$hideTooltipUnderLockedPreview(DrawContext context, int mouseX, int mouseY, CallbackInfo ci) {
+      ShulkerPreviewManager.render(context, this.focusedSlot == null ? null : this.focusedSlot.getStack(), mouseX, mouseY);
+      if (ShulkerPreviewManager.isOverLockedPreview(mouseX, mouseY)) {
+         ci.cancel();
+      } else if (this.focusedSlot != null && ShulkerPreviewManager.replacesTooltip(this.focusedSlot.getStack())) {
+         ci.cancel();
+      }
+   }
+
 }

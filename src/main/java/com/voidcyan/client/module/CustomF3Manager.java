@@ -25,7 +25,7 @@ public final class CustomF3Manager {
    private static final Map<String, Boolean> ENTRY_TOGGLES = new HashMap<>();
    private static final List<Identifier> SORTED_ENTRIES = new ArrayList<>();
    private static boolean entriesInitialized = false;
-   private static final File F3_CONFIG_FILE = new File("config/voidcyan_f3.json");
+   private static final File F3_CONFIG_FILE = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("voidcyan_f3.json").toFile();
 
    private CustomF3Manager() {
    }
@@ -173,6 +173,25 @@ public final class CustomF3Manager {
          writer.write(sb.toString());
       } catch (IOException var7) {
       }
+   }
+
+   /** Every text line F3 can show, sorted by name. */
+   public static List<Identifier> entries() {
+      ensureEntriesInitialized();
+      return SORTED_ENTRIES;
+   }
+
+   /** Shows or hides one F3 line (applied to F3 right away while Custom F3 is on). */
+   public static void setEntryEnabled(Identifier id, boolean on) {
+      ensureEntriesInitialized();
+      ENTRY_TOGGLES.put(configKey(id), on);
+      syncAllToVanillaProfile(MinecraftClient.getInstance());
+   }
+
+   /** Back to what vanilla F3 shows. */
+   public static void resetToDefault() {
+      ENTRY_TOGGLES.clear();
+      syncAllToVanillaProfile(MinecraftClient.getInstance());
    }
 
    public static String formatEntryName(Identifier id) {

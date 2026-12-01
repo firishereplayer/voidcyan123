@@ -4,9 +4,22 @@ import com.voidcyan.client.VoidCyanClient;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 
+/**
+ * Keystrokes in the HUD's look (see HudPaint): rounded keys in the menu colors with the hairline outline, easing into the
+ * accent color while held; the mouse buttons also show their clicks per second.
+ */
 public class KeystrokesModes {
+   /** Eased 0..1 press amount per key. */
+   private static final java.util.Map<String, Float> PRESS = new java.util.HashMap<>();
+   private static long lastFrame;
+   private static float ease;
+
    public static void render(DrawContext context, int mode) {
       MinecraftClient client = MinecraftClient.getInstance();
+      long now = System.currentTimeMillis();
+      float dt = lastFrame == 0L ? 1.0F : Math.min(0.25F, (now - lastFrame) / 1000.0F);
+      lastFrame = now;
+      ease = 1.0F - (float)Math.exp(-dt * 22.0F);
       switch (mode) {
          case 0:
          case 1:
@@ -76,8 +89,48 @@ public class KeystrokesModes {
       VoidCyanClient.rightClickTimestamps.removeIf(t -> now - t > 1000L);
       int left = VoidCyanClient.leftClickTimestamps.size();
       int right = VoidCyanClient.rightClickTimestamps.size();
-      String text = left + " | " + right + " CPS";
-      context.drawTextWithShadow(client.textRenderer, text, 0, 0, -1);
+      String l = String.valueOf(left), r = String.valueOf(right);
+      var tr = client.textRenderer;
+      int w = tr.getWidth(l) + tr.getWidth(" · ") + tr.getWidth(r) + tr.getWidth("CPS") + 16;
+      HudPaint.panel(context, 0, 0, w, 20, 5, HudPaint.panel(200), HudPaint.hairline(1.0F));
+      int x = 6;
+      HudPaint.text(context, tr, l, x, 6, HudPaint.text(), true);
+      x += tr.getWidth(l);
+      HudPaint.text(context, tr, " · ", x, 6, HudPaint.muted(), true);
+      x += tr.getWidth(" · ");
+      HudPaint.text(context, tr, r, x, 6, HudPaint.text(), true);
+      x += tr.getWidth(r) + 4;
+      HudPaint.text(context, tr, "CPS", x, 6, HudPaint.muted(), true);
+   }
+
+   /** One key: rounded panel easing to the accent while held, label centered (and a small line under it, like CPS). */
+   private static void key(DrawContext c, MinecraftClient client, String id, int x, int y, int w, int h, String label, String sub, boolean down) {
+      float t = PRESS.getOrDefault(id, 0.0F);
+      t += ((down ? 1.0F : 0.0F) - t) * ease;
+      PRESS.put(id, t);
+      int bg = HudPaint.mix(HudPaint.panel(200), HudPaint.accent(), t);
+      HudPaint.panel(c, x, y, w, h, Math.max(2, Math.min(5, h / 4)), bg, HudPaint.alpha(HudPaint.hairline(1.0F), 1.0F - t));
+      int ink = onAccent();
+      int txt = HudPaint.mix(HudPaint.text(), ink, t);
+      var tr = client.textRenderer;
+      int lw = tr.getWidth(label);
+      if (sub == null || h < 22) {
+         c.drawText(tr, label, x + (w - lw) / 2, y + (h - 8) / 2, txt, false);
+         return;
+      }
+      c.drawText(tr, label, x + (w - lw) / 2, y + h / 2 - 8, txt, false);
+      c.getMatrices().pushMatrix();
+      c.getMatrices().translate(x + w / 2.0F, y + h / 2.0F + 2.0F);
+      c.getMatrices().scale(0.75F, 0.75F);
+      c.drawText(tr, sub, -tr.getWidth(sub) / 2, 0, HudPaint.mix(HudPaint.muted(), HudPaint.alpha(ink, 0.8F), t), false);
+      c.getMatrices().popMatrix();
+   }
+
+   /** Dark or white text, whichever reads on the accent color. */
+   private static int onAccent() {
+      int a = HudPaint.accent();
+      float lum = (0.299F * (a >> 16 & 255) + 0.587F * (a >> 8 & 255) + 0.114F * (a & 255)) / 255.0F;
+      return lum > 0.55F ? 0xFF0E1116 : 0xFFFFFFFF;
    }
 
    private static void renderFullMode(DrawContext context, MinecraftClient client, int mode) {
@@ -157,16 +210,8 @@ public class KeystrokesModes {
             }
 
             boolean isPressed = VoidCyanClient.pressedKeys.contains(key);
-            int bg = isPressed ? pressed : unpressed;
-            int txt = isPressed ? -16777216 : -1;
-            context.fill(currentX, currentY, currentX + width, currentY + keySize, bg);
-            context.fill(currentX, currentY, currentX + width, currentY + 1, border);
-            context.fill(currentX, currentY + keySize - 1, currentX + width, currentY + keySize, border);
-            context.fill(currentX, currentY + 1, currentX + 1, currentY + keySize - 1, border);
-            context.fill(currentX + width - 1, currentY + 1, currentX + width, currentY + keySize - 1, border);
             String displayLabel = label.length() > 4 ? label.substring(0, 1) : label;
-            int lw = client.textRenderer.getWidth(displayLabel);
-            context.drawText(client.textRenderer, displayLabel, currentX + (width - lw) / 2, currentY + (keySize - 8) / 2, txt, false);
+            key(context, client, row + "_" + col, currentX, currentY, width, keySize, displayLabel, null, isPressed);
             currentX += width + keyGap;
          }
 
@@ -184,30 +229,16 @@ public class KeystrokesModes {
    private static void drawKey(
       DrawContext context, MinecraftClient client, int x, int y, int size, String label, int key, int border, int pressed, int unpressed
    ) {
-      boolean isPressed = VoidCyanClient.pressedKeys.contains(key);
-      int bg = isPressed ? pressed : unpressed;
-      int txt = isPressed ? -16777216 : -1;
-      context.fill(x, y, x + size, y + size, bg);
-      context.fill(x, y, x + size, y + 1, border);
-      context.fill(x, y + size - 1, x + size, y + size, border);
-      context.fill(x, y + 1, x + 1, y + size - 1, border);
-      context.fill(x + size - 1, y + 1, x + size, y + size - 1, border);
-      int w = client.textRenderer.getWidth(label);
-      context.drawText(client.textRenderer, label, x + (size - w) / 2, y + (size - 8) / 2, txt, false);
+      key(context, client, "k" + key, x, y, size, size, label, null, VoidCyanClient.pressedKeys.contains(key));
    }
 
    private static void drawMouse(
       DrawContext context, MinecraftClient client, int x, int y, int w, int h, String label, boolean left, int border, int pressed, int unpressed
    ) {
       boolean isPressed = left ? client.options.attackKey.isPressed() : client.options.useKey.isPressed();
-      int bg = isPressed ? pressed : unpressed;
-      int txt = isPressed ? -16777216 : -1;
-      context.fill(x, y, x + w, y + h, bg);
-      context.fill(x, y, x + w, y + 1, border);
-      context.fill(x, y + h - 1, x + w, y + h, border);
-      context.fill(x, y + 1, x + 1, y + h - 1, border);
-      context.fill(x + w - 1, y + 1, x + w, y + h - 1, border);
-      int lw = client.textRenderer.getWidth(label);
-      context.drawText(client.textRenderer, label, x + (w - lw) / 2, y + (h - 8) / 2, txt, false);
+      long now = System.currentTimeMillis();
+      java.util.List<Long> clicks = left ? VoidCyanClient.leftClickTimestamps : VoidCyanClient.rightClickTimestamps;
+      clicks.removeIf(t -> now - t > 1000L);
+      key(context, client, left ? "lmb" : "rmb", x, y, w, h, label, clicks.size() + " CPS", isPressed);
    }
 }

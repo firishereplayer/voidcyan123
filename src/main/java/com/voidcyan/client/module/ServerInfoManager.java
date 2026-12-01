@@ -99,8 +99,7 @@ public final class ServerInfoManager {
          ServerInfoManager.ServerDetails details = getDetails(client, sample);
          int boxW = getWidth(client, sample);
          int boxH = getHeight();
-         context.fill(x, y, x + boxW, y + boxH, Integer.MIN_VALUE);
-         drawBorder(context, x, y, boxW, boxH, -16711681);
+         HudBox.draw(context, "Server Info", x, y, x + boxW, y + boxH);
          int textY = y + 5;
          context.drawTextWithShadow(client.textRenderer, Text.literal(details.name()), x + 5, textY, -1);
          textY += 12;

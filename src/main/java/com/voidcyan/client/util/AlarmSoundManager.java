@@ -1,11 +1,13 @@
 package com.voidcyan.client.util;
 
 import java.awt.Desktop;
+import java.io.BufferedInputStream;
 import java.io.File;
-import java.nio.Buffer;
+import java.io.FileInputStream;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,12 +22,17 @@ import net.minecraft.registry.Registries;
 import net.minecraft.sound.SoundEvent;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.Util;
-import org.bytedeco.javacv.FFmpegFrameGrabber;
-import org.bytedeco.javacv.Frame;
+import javazoom.jl.decoder.Bitstream;
+import javazoom.jl.decoder.Decoder;
+import javazoom.jl.decoder.Header;
+import javazoom.jl.decoder.SampleBuffer;
+import org.lwjgl.stb.STBVorbis;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.libc.LibCStdlib;
 
 public class AlarmSoundManager {
    public static final String DEFAULT_SOUND = "Default Beep";
-   private static final String[] SUPPORTED_EXTENSIONS = new String[]{".mp3", ".wav", ".ogg", ".flac", ".aac", ".m4a"};
+   private static final String[] SUPPORTED_EXTENSIONS = new String[]{".mp3", ".wav", ".ogg"};
 
    public static File getAlarmsDirectory() {
       File runDir = MinecraftClient.getInstance().runDirectory;
@@ -124,60 +131,79 @@ public class AlarmSoundManager {
             }
          }
 
-         // FFmpeg path for MP3, OGG, FLAC, AAC, M4A, etc.
-         try (FFmpegFrameGrabber grabber = new FFmpegFrameGrabber(file)) {
-            grabber.start();
-            int sampleRate = grabber.getSampleRate();
-            int channels = grabber.getAudioChannels();
-            if (sampleRate <= 0) sampleRate = 44100;
-            if (channels <= 0) channels = 2;
-
-            AudioFormat format = new AudioFormat((float)sampleRate, 16, channels, true, false);
-            DataLine.Info info = new DataLine.Info(SourceDataLine.class, format);
-            try (SourceDataLine line = (SourceDataLine) AudioSystem.getLine(info)) {
-               line.open(format);
-               line.start();
-
-               Frame frame;
-               while ((frame = grabber.grabSamples()) != null) {
-                  if (frame.samples == null || frame.samples.length == 0) continue;
-                  Buffer buf = frame.samples[0];
-                  if (buf instanceof ShortBuffer sb) {
-                     short[] shorts = new short[sb.remaining()];
-                     sb.get(shorts);
-                     byte[] bytes = new byte[shorts.length * 2];
-                     ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(shorts);
-                     line.write(bytes, 0, bytes.length);
-                  } else if (buf instanceof FloatBuffer fb) {
-                     float[] floats = new float[fb.remaining()];
-                     fb.get(floats);
-                     byte[] bytes = new byte[floats.length * 2];
-                     ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-                     for (float fl : floats) {
-                        short s = (short)(Math.max(-1.0F, Math.min(1.0F, fl)) * 32767.0F);
-                        bb.putShort(s);
-                     }
-                     line.write(bytes, 0, bytes.length);
-                  } else if (buf instanceof ByteBuffer bb) {
-                     byte[] bytes = new byte[bb.remaining()];
-                     bb.get(bytes);
-                     line.write(bytes, 0, bytes.length);
-                  }
-               }
-               line.drain();
+         // Pure-Java/bundled decoders: OGG via Minecraft's own stb_vorbis, MP3 via JLayer
+         try {
+            if (name.endsWith(".ogg")) {
+               playOgg(file);
+            } else if (name.endsWith(".mp3")) {
+               playMp3(file);
+            } else {
+               throw new IllegalArgumentException("unsupported format");
             }
-            grabber.stop();
          } catch (Throwable t) {
-            // Windows PowerShell Media.MediaPlayer fallback if needed
-            try {
-               String script = "Add-Type -AssemblyName presentationCore; $p = New-Object System.Windows.Media.MediaPlayer; $p.Open('" 
-                  + file.getAbsolutePath().replace("'", "''") + "'); $p.Play(); Start-Sleep -Seconds 3";
-               new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command", script).start();
-            } catch (Throwable ignored) {
-               playDefaultBeep();
-            }
+            // Could not decode the file: fall back to the built-in beep (rendered on the client thread).
+            MinecraftClient.getInstance().execute(AlarmSoundManager::playDefaultBeep);
          }
       }, "VoidCyan-AlarmPlayer").start();
+   }
+
+   private static SourceDataLine openLine(int sampleRate, int channels) throws Exception {
+      AudioFormat format = new AudioFormat((float)sampleRate, 16, channels, true, false);
+      SourceDataLine line = (SourceDataLine)AudioSystem.getLine(new DataLine.Info(SourceDataLine.class, format));
+      line.open(format);
+      line.start();
+      return line;
+   }
+
+   private static void writeShorts(SourceDataLine line, short[] samples, int count) {
+      byte[] bytes = new byte[count * 2];
+      ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples, 0, count);
+      line.write(bytes, 0, bytes.length);
+   }
+
+   private static void playOgg(File file) throws Exception {
+      short[] pcm;
+      int rate, channels;
+      try (MemoryStack stack = MemoryStack.stackPush()) {
+         IntBuffer ch = stack.mallocInt(1);
+         IntBuffer sr = stack.mallocInt(1);
+         ShortBuffer decoded = STBVorbis.stb_vorbis_decode_filename(file.getAbsolutePath(), ch, sr);
+         if (decoded == null) throw new IllegalStateException("not a vorbis file");
+         try {
+            pcm = new short[decoded.remaining()];
+            decoded.get(pcm);
+         } finally {
+            LibCStdlib.free(decoded);
+         }
+         channels = ch.get(0);
+         rate = sr.get(0);
+      }
+      try (SourceDataLine line = openLine(rate, channels)) {
+         writeShorts(line, pcm, pcm.length);
+         line.drain();
+      }
+   }
+
+   private static void playMp3(File file) throws Exception {
+      try (InputStream in = new BufferedInputStream(new FileInputStream(file))) {
+         Bitstream bits = new Bitstream(in);
+         Decoder decoder = new Decoder();
+         SourceDataLine line = null;
+         try {
+            Header h;
+            while ((h = bits.readFrame()) != null) {
+               SampleBuffer out = (SampleBuffer)decoder.decodeFrame(h, bits);
+               if (line == null) line = openLine(out.getSampleFrequency(), out.getChannelCount());
+               writeShorts(line, out.getBuffer(), out.getBufferLength());
+               bits.closeFrame();
+            }
+            if (line == null) throw new IllegalStateException("no mp3 frames");
+            line.drain();
+         } finally {
+            if (line != null) line.close();
+            bits.close();
+         }
+      }
    }
 
    public static void playDefaultBeep() {

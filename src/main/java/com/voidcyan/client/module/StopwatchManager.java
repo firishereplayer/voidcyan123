@@ -84,8 +84,7 @@ public final class StopwatchManager {
          int boxH = getHeight();
          int color = VoidCyanClient.stopwatchRunning && !sample ? -11141291 : -1;
          if (VoidCyanClient.stopwatchBackground) {
-            context.fill(x, y, x + boxW, y + boxH, Integer.MIN_VALUE);
-            drawBorder(context, x, y, boxW, boxH, VoidCyanClient.getPrimaryColor());
+            HudBox.draw(context, "Stopwatch", x, y, x + boxW, y + boxH);
          }
 
          context.drawTextWithShadow(client.textRenderer, Text.literal(text), x + 5, y + 5, color);

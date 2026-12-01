@@ -12,9 +12,13 @@ public class JumpEffectSettingsScreen extends BaseSettingsScreen {
 
    @Override
    protected void buildSettings() {
+      this.addSection("Preview");
+      this.addCustom(EffectPreview.row(EffectPreview.JUMP));
+      this.addSection("Jump Effect");
       this.addBoolean("Enabled", () -> VoidCyanClient.jumpEffectEnabled, val -> VoidCyanClient.jumpEffectEnabled = val);
-      this.addButton("Circle", EffectStyles.circle(VoidCyanClient.jumpEffectStyle).name(), () -> this.client.setScreen(
-         new ImagePickerScreen(this, "Jump Circle", EffectStyles.CIRCLES,
+      com.voidcyan.client.module.JumpTextures.ensure();
+      this.addButton("Style", EffectStyles.jump(VoidCyanClient.jumpEffectStyle).name(), () -> this.client.setScreen(
+         new ImagePickerScreen(this, "Jump Effect", EffectStyles.JUMPS,
             () -> VoidCyanClient.jumpEffectStyle, val -> VoidCyanClient.jumpEffectStyle = val,
             () -> PlayerEffectRenderer.pickColor(VoidCyanClient.jumpEffectUseTheme, VoidCyanClient.jumpEffectRed, VoidCyanClient.jumpEffectGreen, VoidCyanClient.jumpEffectBlue))));
       this.addBoolean("Use Theme Color", () -> VoidCyanClient.jumpEffectUseTheme, val -> VoidCyanClient.jumpEffectUseTheme = val);

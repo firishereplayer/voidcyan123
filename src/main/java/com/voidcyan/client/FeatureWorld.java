@@ -45,11 +45,13 @@ public final class FeatureWorld {
       if (matrices == null || context.consumers() == null) return;
       try {
          entry = matrices.peek();
+         cam = mc.gameRenderer.getCamera().getCameraPos();
+         // Block Overlay's patterned fill goes in first, under the outline (fetching the debug layer below flushes it)
+         if (FeatureModules.on[FeatureModules.OVERLAY] && FeatureModules.overlayFill && FeatureModules.overlayFillStyle > 0) patternFill(mc, context.consumers());
          buf = context.consumers().getBuffer(RenderLayers.debugQuads());
          see = null;
          seeEdges.clear();
          cur = buf;
-         cam = mc.gameRenderer.getCamera().getCameraPos();
          if (FeatureModules.on[FeatureModules.CHUNK]) chunkBorders(mc);
          if (FeatureModules.on[FeatureModules.OVERLAY]) blockOverlay(mc);
          if (FeatureModules.on[FeatureModules.TRAJ]) trajectory(mc);
@@ -164,21 +166,11 @@ public final class FeatureWorld {
       var shape = state.getOutlineShape(world, pos, ShapeContext.of(mc.player));
       if (shape.isEmpty()) return;
       Box bb = shape.getBoundingBox().offset(pos).expand(0.002);
-      boolean fullCube = state.isOpaqueFullCube();
-      boolean exposedMode = FeatureModules.overlayMode == 1;
-
-      // exp[axis][side]: side 0 = min face, 1 = max face
-      boolean[][] exp = new boolean[3][2];
-      for (Direction dir : Direction.values()) {
-         int axis = dir.getAxis().ordinal();
-         int side = dir.getDirection() == Direction.AxisDirection.POSITIVE ? 1 : 0;
-         boolean open = !exposedMode || !fullCube || !world.getBlockState(pos.offset(dir)).isOpaqueFullCube();
-         exp[axis][side] = open;
-      }
+      boolean[][] exp = overlayFaces(world, pos, state);
 
       double[][] c = {{bb.minX, bb.maxX}, {bb.minY, bb.maxY}, {bb.minZ, bb.maxZ}};
 
-      if (FeatureModules.overlayFill) {
+      if (FeatureModules.overlayFill && FeatureModules.overlayFillStyle == 0) {
          int fa = FeatureModules.overlayFillAlpha;
          int fc = argb(FeatureModules.overlayFillColor, fa);
          for (int axis = 0; axis < 3; axis++) {
@@ -202,7 +194,19 @@ public final class FeatureWorld {
          }
       }
 
-      if (FeatureModules.overlayOutline) {
+      if (FeatureModules.overlayOutline && FeatureModules.overlayMode == 2) {
+         // Normal: the block's own outline lines (stairs, slabs, fences keep their shape), not drawn through the block
+         double th = FeatureModules.overlayThickness * 0.004;
+         int oc = FeatureModules.overlayOutlineColor;
+         shape.offset(pos.getX(), pos.getY(), pos.getZ()).forEachEdge((x1, y1, z1, x2, y2, z2) -> {
+            Vec3d pa = new Vec3d(x1, y1, z1), pb = new Vec3d(x2, y2, z2);
+            if (FeatureModules.overlayGlow) {
+               edge(pa, pb, th * 7.0, argb(oc, 26));
+               edge(pa, pb, th * 3.5, argb(oc, 55));
+            }
+            edge(pa, pb, th, argb(oc, 255));
+         });
+      } else if (FeatureModules.overlayOutline) {
          double th = FeatureModules.overlayThickness * 0.004;
          int oc = FeatureModules.overlayOutlineColor;
          for (int axis = 0; axis < 3; axis++) {
@@ -233,6 +237,86 @@ public final class FeatureWorld {
       }
    }
 
+   /** exp[axis][side] (side 0 = min face, 1 = max face): the faces Block Overlay draws on. */
+   private static boolean[][] overlayFaces(World world, BlockPos pos, BlockState state) {
+      boolean fullCube = state.isOpaqueFullCube();
+      boolean exposedMode = FeatureModules.overlayMode == 1;
+      boolean[][] exp = new boolean[3][2];
+      for (Direction dir : Direction.values()) {
+         int axis = dir.getAxis().ordinal();
+         int side = dir.getDirection() == Direction.AxisDirection.POSITIVE ? 1 : 0;
+         exp[axis][side] = !exposedMode || !fullCube || !world.getBlockState(pos.offset(dir)).isOpaqueFullCube();
+      }
+      return exp;
+   }
+
+   /** Block Overlay's patterned fill (Cobweb, Telescope, Nebula, Stars, Plasma): textured faces through their own layer. */
+   private static void patternFill(MinecraftClient mc, net.minecraft.client.render.VertexConsumerProvider consumers) {
+      if (!(mc.crosshairTarget instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
+      int fa = FeatureModules.overlayFillAlpha;
+      if (fa <= 0) return;
+      World world = mc.world;
+      BlockPos pos = hit.getBlockPos();
+      BlockState state = world.getBlockState(pos);
+      if (state.isAir()) return;
+      var shape = state.getOutlineShape(world, pos, ShapeContext.of(mc.player));
+      if (shape.isEmpty()) return;
+      int style = FeatureModules.overlayFillStyle;
+      net.minecraft.util.Identifier tex = OverlayFills.texture(style);
+      if (tex == null) return;
+      // The patterns carry their own see-through look, so the slider scales them more gently than the solid fill
+      float strength = Math.min(1.0F, fa / 255.0F * 2.5F + 0.25F);
+      Box bb = shape.getBoundingBox().offset(pos).expand(0.002);
+      boolean[][] exp = overlayFaces(world, pos, state);
+      double[][] c = {{bb.minX, bb.maxX}, {bb.minY, bb.maxY}, {bb.minZ, bb.maxZ}};
+      int[] origin = {pos.getX(), pos.getY(), pos.getZ()};
+      double time = System.currentTimeMillis() % 3_600_000L / 1000.0;
+      float rep = OverlayFills.repeats(style);
+      float[] drift = OverlayFills.drift(style);
+      patternFaces(consumers.getBuffer(RenderLayers.text(tex)), c, exp, origin, rep,
+         (float)(time * drift[0] % 1.0), (float)(time * drift[1] % 1.0), (int)(255.0F * strength));
+      net.minecraft.util.Identifier detail = OverlayFills.detail(style);
+      if (detail != null) {
+         // The lights again, bigger and drifting the other way, for depth
+         patternFaces(consumers.getBuffer(RenderLayers.text(detail)), c, exp, origin, rep * 0.6F,
+            (float)(0.37 - time * drift[0] * 0.7 % 1.0), (float)(0.61 - time * drift[1] * 0.7 % 1.0), (int)(255.0F * strength * 0.8F));
+      }
+   }
+
+   private static void patternFaces(VertexConsumer vc, double[][] c, boolean[][] exp, int[] origin, float rep, float du, float dv, int alpha) {
+      int color = alpha << 24 | 0xFFFFFF;
+      int[][] uv = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+      double[][] q = new double[4][3];
+      float[][] t = new float[4][2];
+      for (int axis = 0; axis < 3; axis++) {
+         int u = (axis + 1) % 3;
+         int w = (axis + 2) % 3;
+         for (int side = 0; side < 2; side++) {
+            if (!exp[axis][side]) continue;
+            for (int k = 0; k < 4; k++) {
+               q[k][axis] = c[axis][side];
+               q[k][u] = c[u][uv[k][0]];
+               q[k][w] = c[w][uv[k][1]];
+               // Block-local coordinates, so the pattern lines up across faces and does not shimmer far from spawn
+               t[k][0] = (float)(q[k][u] - origin[u]) * rep + du;
+               t[k][1] = (float)(q[k][w] - origin[w]) * rep + dv;
+            }
+            // Only the winding that faces the camera, so each face is drawn once whatever the layer's culling
+            double ax = q[1][0] - q[0][0], ay = q[1][1] - q[0][1], az = q[1][2] - q[0][2];
+            double bx = q[2][0] - q[0][0], by = q[2][1] - q[0][1], bz = q[2][2] - q[0][2];
+            double nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+            boolean front = nx * (cam.x - q[0][0]) + ny * (cam.y - q[0][1]) + nz * (cam.z - q[0][2]) >= 0.0;
+            for (int k = 0; k < 4; k++) {
+               int i = front ? k : 3 - k;
+               vc.vertex(entry, (float)(q[i][0] - cam.x), (float)(q[i][1] - cam.y), (float)(q[i][2] - cam.z))
+                  .color(color)
+                  .texture(t[i][0], t[i][1])
+                  .light(0xF000F0);
+            }
+         }
+      }
+   }
+
    // ---------------- pixel look ----------------
 
    /** Outlines the single texture pixel under the crosshair on the block face. */
@@ -246,6 +330,9 @@ public final class FeatureWorld {
       double v0 = t[1] / 16.0;
       double v1 = (t[1] + 1) / 16.0;
       double off = 0.004;
+      // Sit on the surface that was actually hit, not the full-cube face: slabs, fences, end rods, hoppers,
+      // carpets and other partial blocks have their faces inside the block space.
+      Vec3d local = hit.getPos().subtract(bp.getX(), bp.getY(), bp.getZ());
       Vec3d[] c = new Vec3d[4];
       double[][] uv = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
       for (int k = 0; k < 4; k++) {
@@ -257,31 +344,31 @@ public final class FeatureWorld {
          switch (d) {
             case UP -> {
                x = u;
-               y = 1 + off;
+               y = local.y + off;
                z = v;
             }
             case DOWN -> {
                x = u;
-               y = -off;
+               y = local.y - off;
                z = v;
             }
             case NORTH -> {
                x = u;
                y = 1 - v;
-               z = -off;
+               z = local.z - off;
             }
             case SOUTH -> {
                x = u;
                y = 1 - v;
-               z = 1 + off;
+               z = local.z + off;
             }
             case WEST -> {
-               x = -off;
+               x = local.x - off;
                y = 1 - v;
                z = u;
             }
             default -> {
-               x = 1 + off;
+               x = local.x + off;
                y = 1 - v;
                z = u;
             }
@@ -298,86 +385,179 @@ public final class FeatureWorld {
 
    // ---------------- trajectories ----------------
 
+   /**
+    * One projectile type with vanilla's numbers: launch speed, gravity, drag in water (0.99 in air for all), whether
+    * gravity and drag come before the move (thrown items) or after it (arrows, tridents), the extra launch pitch
+    * (potions and bottles go 20 degrees higher), and whether your own motion is added to the launch (not for crossbows).
+    */
+   private record Shot(double speed, double gravity, double waterDrag, boolean gravityFirst, float roll, boolean inheritsMotion) {
+   }
+
+   private static Shot shotFor(net.minecraft.client.network.ClientPlayerEntity p, ItemStack s) {
+      boolean using = p.isUsingItem() && p.getActiveItem() == s;
+      if (FeatureModules.trajBow && s.isOf(Items.BOW) && using) {
+         float pull = net.minecraft.item.BowItem.getPullProgress(p.getItemUseTime());
+         return pull < 0.1F ? null : new Shot(pull * 3.0F, 0.05, 0.6, false, 0.0F, true);
+      }
+      if (FeatureModules.trajBow && s.isOf(Items.CROSSBOW) && CrossbowItem.isCharged(s)) {
+         var loaded = s.get(net.minecraft.component.DataComponentTypes.CHARGED_PROJECTILES);
+         // Rockets fly their own way (no gravity, they speed up)
+         return loaded != null && loaded.contains(Items.FIREWORK_ROCKET) ? null : new Shot(3.15, 0.05, 0.6, false, 0.0F, false);
+      }
+      if (FeatureModules.trajTrident && s.isOf(Items.TRIDENT) && using && p.getItemUseTime() >= 10
+         && net.minecraft.enchantment.EnchantmentHelper.getTridentSpinAttackStrength(s, p) <= 0.0F) {
+         return new Shot(2.5, 0.05, 0.99, false, 0.0F, true);
+      }
+      if (FeatureModules.trajPearl && s.getItem() instanceof net.minecraft.item.EnderPearlItem) return new Shot(1.5, 0.03, 0.8, true, 0.0F, true);
+      if (!FeatureModules.trajThrowables) return null;
+      if (s.getItem() instanceof net.minecraft.item.SnowballItem || s.getItem() instanceof net.minecraft.item.EggItem) return new Shot(1.5, 0.03, 0.8, true, 0.0F, true);
+      if (s.getItem() instanceof net.minecraft.item.ThrowablePotionItem) return new Shot(0.5, 0.05, 0.8, true, -20.0F, true);
+      if (s.getItem() instanceof net.minecraft.item.ExperienceBottleItem) return new Shot(0.7, 0.07, 0.8, true, -20.0F, true);
+      return null;
+   }
+
+   /**
+    * Draws where what you're holding will land, simulated tick by tick the way the game moves it: launched from 0.1
+    * below your eyes, with your own motion added, stopped by blocks and by the first entity it would hit (that one gets
+    * a box). Crossbows with Multishot show all three arrows.
+    */
    private static void trajectory(MinecraftClient mc) {
       var p = mc.player;
-      ItemStack main = p.getMainHandStack();
-      ItemStack off = p.getOffHandStack();
-      ItemStack st = null;
-      double speed = 0.0;
-      double gravity = 0.03;
-      double pitchOffset = 0.0;
-      for (ItemStack s : new ItemStack[]{main, off}) {
+      ItemStack held = null;
+      Shot shot = null;
+      for (ItemStack s : new ItemStack[]{p.getMainHandStack(), p.getOffHandStack()}) {
          if (s.isEmpty()) continue;
-         if (FeatureModules.trajBow && s.isOf(Items.BOW) && p.isUsingItem() && p.getActiveItem() == s) {
-            float pull = net.minecraft.item.BowItem.getPullProgress(p.getItemUseTime());
-            if (pull < 0.1F) continue;
-            st = s;
-            speed = pull * 3.0F;
-            gravity = 0.05;
-         } else if (FeatureModules.trajBow && s.isOf(Items.CROSSBOW) && CrossbowItem.isCharged(s)) {
-            st = s;
-            speed = 3.15;
-            gravity = 0.05;
-         } else if (FeatureModules.trajTrident && s.isOf(Items.TRIDENT) && p.isUsingItem() && p.getActiveItem() == s && p.getItemUseTime() >= 10) {
-            st = s;
-            speed = 2.5;
-            gravity = 0.05;
-         } else if (FeatureModules.trajPearl && s.isOf(Items.ENDER_PEARL)) {
-            st = s;
-            speed = 1.5;
-         } else if (FeatureModules.trajThrowables && (s.isOf(Items.SNOWBALL) || s.isOf(Items.EGG))) {
-            st = s;
-            speed = 1.5;
-         } else if (FeatureModules.trajThrowables && (s.isOf(Items.SPLASH_POTION) || s.isOf(Items.LINGERING_POTION))) {
-            st = s;
-            speed = 0.5;
-            gravity = 0.05;
-            pitchOffset = -20.0;
-         } else if (FeatureModules.trajThrowables && s.isOf(Items.EXPERIENCE_BOTTLE)) {
-            st = s;
-            speed = 0.7;
-            gravity = 0.07;
-            pitchOffset = -20.0;
+         shot = shotFor(p, s);
+         if (shot != null) {
+            held = s;
+            break;
          }
-
-         if (st != null) break;
       }
 
-      if (st == null) return;
-      float pitch = p.getPitch() + (float) pitchOffset;
-      float yaw = p.getYaw();
-      double cy = Math.cos(Math.toRadians(-yaw - 180.0F * 0.0F));
-      double vx = -Math.sin(Math.toRadians(yaw)) * Math.cos(Math.toRadians(pitch));
-      double vy = -Math.sin(Math.toRadians(pitch));
-      double vz = Math.cos(Math.toRadians(yaw)) * Math.cos(Math.toRadians(pitch));
-      Vec3d vel = new Vec3d(vx, vy, vz).normalize().multiply(speed);
-      Vec3d pos = p.getEyePos().add(0.0, -0.1, 0.0);
+      if (shot == null) return;
+      // Where the server will launch it from: your current position and rotation (not the smoothed ones the frame is drawn with)
+      Vec3d start = new Vec3d(p.getX(), p.getEyeY() - 0.1, p.getZ());
+      float pitch = p.getPitch(), yaw = p.getYaw();
+      // What the server adds to the launch: your movement last tick (up and down only while in the air)
+      Vec3d motion = new Vec3d(p.getX() - p.lastX, p.isOnGround() ? 0.0 : p.getY() - p.lastY, p.getZ() - p.lastZ);
+      if (!shot.inheritsMotion()) {
+         // Crossbow: straight along your view, Multishot's side arrows 10 degrees to each side
+         var loaded = held.get(net.minecraft.component.DataComponentTypes.CHARGED_PROJECTILES);
+         int count = loaded == null ? 1 : Math.max(1, loaded.getProjectiles().size());
+         Vec3d look = rotation(pitch, yaw), up = rotation(pitch - 90.0F, yaw);
+         for (int k = 0; k < count; k++) {
+            float off = k == 0 ? 0.0F : (k % 2 == 1 ? -10.0F : 10.0F) * ((k + 1) / 2);
+            simulate(mc, start, rotateAround(look, up, off).normalize().multiply(shot.speed()), shot, k == 0);
+         }
+         return;
+      }
+
+      double f = -net.minecraft.util.math.MathHelper.sin(yaw * 0.017453292F) * net.minecraft.util.math.MathHelper.cos(pitch * 0.017453292F);
+      double g = -net.minecraft.util.math.MathHelper.sin((pitch + shot.roll()) * 0.017453292F);
+      double h = net.minecraft.util.math.MathHelper.cos(yaw * 0.017453292F) * net.minecraft.util.math.MathHelper.cos(pitch * 0.017453292F);
+      simulate(mc, start, new Vec3d(f, g, h).normalize().multiply(shot.speed()).add(motion), shot, true);
+   }
+
+   /** Entity.getRotationVector: the direction for a pitch and yaw. */
+   private static Vec3d rotation(float pitch, float yaw) {
+      double pr = Math.toRadians(pitch), yr = Math.toRadians(-yaw);
+      double cp = Math.cos(pr);
+      return new Vec3d(Math.sin(yr) * cp, -Math.sin(pr), Math.cos(yr) * cp);
+   }
+
+   /** v turned by deg degrees around axis. */
+   private static Vec3d rotateAround(Vec3d v, Vec3d axis, double deg) {
+      if (deg == 0.0) return v;
+      Vec3d k = axis.normalize();
+      double a = Math.toRadians(deg), c = Math.cos(a), s = Math.sin(a);
+      return v.multiply(c).add(k.crossProduct(v).multiply(s)).add(k.multiply(k.dotProduct(v) * (1.0 - c)));
+   }
+
+   /** The last predicted path of the main projectile (the dev test compares it with the real one). */
+   public static final java.util.List<Vec3d> LAST_PATH = new java.util.ArrayList<>();
+
+   private static void simulate(MinecraftClient mc, Vec3d pos, Vec3d vel, Shot shot, boolean main) {
+      if (main) {
+         LAST_PATH.clear();
+         LAST_PATH.add(pos);
+      }
       int col = FeatureModules.trajColor;
+      int line = argb(col, main ? 215 : 130);
       Vec3d prev = pos;
-      Vec3d end = null;
-      for (int i = 0; i < 240; i++) {
+      for (int i = 0; i < 400; i++) {
+         // Water as of the start of the tick, like the game's touching-water flag
+         boolean water = mc.world.getFluidState(BlockPos.ofFloored(pos)).isIn(net.minecraft.registry.tag.FluidTags.WATER);
+         double drag = water ? shot.waterDrag() : 0.99;
+         if (shot.gravityFirst()) vel = vel.add(0.0, -shot.gravity(), 0.0).multiply(drag);
          Vec3d next = pos.add(vel);
-         BlockHitResult hit = mc.world.raycast(new RaycastContext(pos, next, RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, p));
-         boolean stop = hit.getType() != HitResult.Type.MISS;
-         if (stop) next = hit.getPos();
-         if (i > 0) edge(prev, next, 0.03, argb(col, 200));
+         BlockHitResult block = mc.world.raycast(new RaycastContext(pos, next, RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, mc.player));
+         boolean hitBlock = block.getType() != HitResult.Type.MISS;
+         if (hitBlock) next = block.getPos();
+         net.minecraft.entity.Entity target = null;
+         // Entity boxes grow by the game's margin (0 for the first ticks, up to 0.3); never you or what you ride
+         double margin = Math.max(0.0, Math.min(0.3, (i - 2) / 20.0));
+         double best = Double.MAX_VALUE;
+         Box sweep = new Box(pos, next).expand(1.0);
+         for (net.minecraft.entity.Entity e : mc.world.getOtherEntities(mc.player, sweep, en -> en.canBeHitByProjectile() && !en.isSpectator())) {
+            if (mc.player.isConnectedThroughVehicle(e)) continue;
+            var at = e.getBoundingBox().expand(margin).raycast(pos, next);
+            if (at.isPresent() && at.get().squaredDistanceTo(pos) < best) {
+               best = at.get().squaredDistanceTo(pos);
+               target = e;
+               next = at.get();
+            }
+         }
+
+         if (main) LAST_PATH.add(next);
+         // The first stretch starts at your eyes: leave it out so the line doesn't cover the screen
+         if (i > 0) edge(prev, next, 0.03, line);
          prev = next;
-         if (stop) {
-            end = next;
-            break;
+         if (target != null) {
+            boxOutline(target.getBoundingBox(), argb(col, 255));
+            ring(next, next.subtract(pos).normalize().multiply(-1.0), 0.22, argb(col, 255));
+            return;
+         }
+
+         if (hitBlock) {
+            ring(next, Vec3d.of(block.getSide().getVector()), 0.25, argb(col, 255));
+            return;
          }
 
          pos = next;
-         boolean water = mc.world.getFluidState(BlockPos.ofFloored(pos)).isIn(net.minecraft.registry.tag.FluidTags.WATER);
-         vel = vel.multiply(water ? 0.8 : 0.99).add(0.0, -gravity, 0.0);
-         if (pos.y < mc.world.getBottomY() - 8) break;
+         if (!shot.gravityFirst()) vel = vel.multiply(drag).add(0.0, -shot.gravity(), 0.0);
+         if (pos.y < mc.world.getBottomY() - 8) return;
+      }
+   }
+
+   /** A circle of radius r around c, facing n (just off the surface so it doesn't flicker). */
+   private static void ring(Vec3d c, Vec3d n, double r, int argb) {
+      if (n.lengthSquared() < 1.0e-9) return;
+      n = n.normalize();
+      Vec3d u = (Math.abs(n.y) > 0.9 ? new Vec3d(1.0, 0.0, 0.0) : new Vec3d(0.0, 1.0, 0.0)).crossProduct(n).normalize();
+      Vec3d w = n.crossProduct(u);
+      Vec3d center = c.add(n.multiply(0.02));
+      Vec3d last = null;
+      for (int i = 0; i <= 24; i++) {
+         double a = i * Math.PI * 2.0 / 24.0;
+         Vec3d pt = center.add(u.multiply(Math.cos(a) * r)).add(w.multiply(Math.sin(a) * r));
+         if (last != null) edge(last, pt, 0.04, argb);
+         last = pt;
       }
 
-      if (end != null) {
-         double s = 0.18;
-         int c2 = argb(col, 255);
-         edge(end.add(-s, 0.02, 0), end.add(s, 0.02, 0), 0.04, c2);
-         edge(end.add(0, 0.02, -s), end.add(0, 0.02, s), 0.04, c2);
+      double d = r * 0.3;
+      edge(center.add(u.multiply(-d)), center.add(u.multiply(d)), 0.04, argb);
+      edge(center.add(w.multiply(-d)), center.add(w.multiply(d)), 0.04, argb);
+   }
+
+   /** The twelve edges of a box. */
+   private static void boxOutline(Box b, int argb) {
+      double[] xs = {b.minX, b.maxX}, ys = {b.minY, b.maxY}, zs = {b.minZ, b.maxZ};
+      for (double y : ys) {
+         for (double z : zs) edge(new Vec3d(b.minX, y, z), new Vec3d(b.maxX, y, z), 0.03, argb);
+         for (double x : xs) edge(new Vec3d(x, y, b.minZ), new Vec3d(x, y, b.maxZ), 0.03, argb);
+      }
+      for (double x : xs) {
+         for (double z : zs) edge(new Vec3d(x, b.minY, z), new Vec3d(x, b.maxY, z), 0.03, argb);
       }
    }
 }

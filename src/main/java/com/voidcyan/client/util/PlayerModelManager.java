@@ -8,7 +8,6 @@ import java.nio.file.StandardCopyOption;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.RenderLayer;
-import net.minecraft.client.texture.AbstractTexture;
 import net.minecraft.client.texture.NativeImage;
 import net.minecraft.client.texture.NativeImageBackedTexture;
 import net.minecraft.client.texture.ReloadableTexture;
@@ -94,18 +93,22 @@ public final class PlayerModelManager {
          textureRegistered = false;
          return;
       }
+      // Don't probe with tm.getTexture(): for an unregistered id it tries to load voidcyan:playermodel
+      // from the resource packs and logs "Missing resource".
+      if (textureRegistered) return;
       try {
          TextureManager tm = MinecraftClient.getInstance().getTextureManager();
-         AbstractTexture existing = tm.getTexture(MODEL_TEXTURE_ID);
-         if (existing != null && existing instanceof PlayerModelTexture) {
-            textureRegistered = true;
-            return;
-         }
          tm.registerTexture(MODEL_TEXTURE_ID, new PlayerModelTexture(MODEL_TEXTURE_ID));
          textureRegistered = true;
       } catch (Exception e) {
          textureRegistered = false;
       }
+   }
+
+   /** A new texture.png was imported: register it again so it shows without restarting. */
+   public static void reloadTexture() {
+      textureRegistered = false;
+      ensureTextureRegistered();
    }
 
    /** Removes the imported model files and clears the cache (back to vanilla skin). */

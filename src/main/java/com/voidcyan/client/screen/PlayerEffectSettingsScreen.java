@@ -11,10 +11,13 @@ public class PlayerEffectSettingsScreen extends BaseSettingsScreen {
 
    @Override
    protected void buildSettings() {
+      this.addSection("Preview");
+      this.addCustom(EffectPreview.row(EffectPreview.PLAYER_EFFECT));
+      this.addSection("Parts");
       this.addButton("Ground Circle", "Open", () -> this.client.setScreen(new GroundCircleSettingsScreen(this.parent)));
       this.addButton("Jump Effect", "Open", () -> this.client.setScreen(new JumpEffectSettingsScreen(this.parent)));
       this.addButton("Hit Particles", "Open", () -> this.client.setScreen(new HitParticlesSettingsScreen(this.parent)));
       this.addBoolean("Hit Effects", () -> CritEffectsManager.enabled, val -> CritEffectsManager.enabled = val);
-      this.addButton("Hit Effects Presets", "Open", () -> this.client.setScreen(new EffectsSettingsScreen(this.parent)));
+      this.addButton("Hit Effects Presets", "Open", () -> this.client.setScreen(new EffectsGalleryScreen(this)));
    }
 }

@@ -41,7 +41,6 @@ public class EditHudScreen extends Screen {
    private long openTime = 0L;
    private boolean closing = false;
    private long closeStartTime = 0L;
-   private static final long ANIM_MS = 180L;
    private float clickGuiBtnHover = 0.0F;
    private long lastRenderTime = 0L;
 
@@ -234,8 +233,8 @@ public class EditHudScreen extends Screen {
                x -> VoidCyanClient.armorStatusX = x,
                y -> VoidCyanClient.armorStatusY = y,
                s -> VoidCyanClient.armorStatusScale = s,
-               () -> VoidCyanClient.armorStatusOrientation == 1 ? 95 : 100,
-               () -> VoidCyanClient.armorStatusOrientation == 1 ? 29 : 95
+               () -> VoidCyanClient.armorStatusOrientation == 1 ? (VoidCyanClient.armorStatusVanillaSlots ? 93 : 95) : 100,
+               () -> VoidCyanClient.armorStatusOrientation == 1 ? 29 : (VoidCyanClient.armorStatusVanillaSlots ? 88 : 95)
             )
          );
       this.hudElements
@@ -429,10 +428,10 @@ public class EditHudScreen extends Screen {
                () -> VoidCyanClient.isScoreboardEnabled,
                () -> Math.round(((VoidCyanClient.sbKnown ? VoidCyanClient.sbMinX : MinecraftClient.getInstance().getWindow().getScaledWidth() - 103) + VoidCyanClient.scoreboardOffsetX) / HudScale.k()),
                () -> Math.round(((VoidCyanClient.sbKnown ? VoidCyanClient.sbMinY : MinecraftClient.getInstance().getWindow().getScaledHeight() / 2 - 45) + VoidCyanClient.scoreboardOffsetY) / HudScale.k()),
-               () -> 1.0F,
+               () -> VoidCyanClient.scoreboardScale,
                x -> VoidCyanClient.scoreboardOffsetX = Math.round(x * HudScale.k()) - (VoidCyanClient.sbKnown ? VoidCyanClient.sbMinX : MinecraftClient.getInstance().getWindow().getScaledWidth() - 103),
                y -> VoidCyanClient.scoreboardOffsetY = Math.round(y * HudScale.k()) - (VoidCyanClient.sbKnown ? VoidCyanClient.sbMinY : MinecraftClient.getInstance().getWindow().getScaledHeight() / 2 - 45),
-               s -> {},
+               s -> VoidCyanClient.scoreboardScale = Math.max(0.3F, Math.min(3.0F, s)),
                () -> Math.round((VoidCyanClient.sbKnown ? VoidCyanClient.sbMaxX - VoidCyanClient.sbMinX : 100) / HudScale.k()),
                () -> Math.round((VoidCyanClient.sbKnown ? VoidCyanClient.sbMaxY - VoidCyanClient.sbMinY : 90) / HudScale.k())
             )
@@ -470,6 +469,21 @@ public class EditHudScreen extends Screen {
       this.hudElements
          .add(
             new ClickGuiScreen.HudElement(
+               "Chat",
+               com.voidcyan.client.module.ChatLayout::active,
+               () -> VoidCyanClient.chatHudX,
+               com.voidcyan.client.module.ChatLayout::y,
+               () -> VoidCyanClient.chatHudScale,
+               x -> VoidCyanClient.chatHudX = x,
+               y -> VoidCyanClient.chatHudY = Math.max(0, y),
+               s -> VoidCyanClient.chatHudScale = Math.max(0.4F, Math.min(4.0F, s)),
+               () -> com.voidcyan.client.module.ChatLayout.BASE_W,
+               () -> com.voidcyan.client.module.ChatLayout.BASE_H
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
                "Watermark",
                () -> VoidCyanClient.isWatermarkEnabled,
                () -> VoidCyanClient.watermarkX,
@@ -479,7 +493,7 @@ public class EditHudScreen extends Screen {
                y -> VoidCyanClient.watermarkY = y,
                s -> VoidCyanClient.watermarkScale = s,
                () -> WatermarkManager.getWidth(MinecraftClient.getInstance()),
-               () -> 12
+               WatermarkManager::getHeight
             )
          );
       this.hudElements
@@ -594,6 +608,141 @@ public class EditHudScreen extends Screen {
       this.hudElements
          .add(
             new ClickGuiScreen.HudElement(
+               "Item Notifications",
+               () -> VoidCyanClient.isItemNotifEnabled,
+               () -> VoidCyanClient.itemNotifX,
+               () -> VoidCyanClient.itemNotifY,
+               () -> VoidCyanClient.itemNotifScale,
+               x -> VoidCyanClient.itemNotifX = x,
+               y -> VoidCyanClient.itemNotifY = y,
+               s -> VoidCyanClient.itemNotifScale = s,
+               () -> 140,
+               () -> 30
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
+               "Action Delay",
+               () -> VoidCyanClient.isActionDelayEnabled,
+               () -> VoidCyanClient.actionDelayX,
+               () -> VoidCyanClient.actionDelayY,
+               () -> VoidCyanClient.actionDelayScale,
+               x -> VoidCyanClient.actionDelayX = x,
+               y -> VoidCyanClient.actionDelayY = y,
+               s -> VoidCyanClient.actionDelayScale = s,
+               () -> 110,
+               () -> 54
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
+               "Ground Distance",
+               () -> VoidCyanClient.isGroundDistEnabled,
+               () -> VoidCyanClient.groundDistX,
+               () -> VoidCyanClient.groundDistY,
+               () -> VoidCyanClient.groundDistScale,
+               x -> VoidCyanClient.groundDistX = x,
+               y -> VoidCyanClient.groundDistY = y,
+               s -> VoidCyanClient.groundDistScale = s,
+               () -> 110,
+               () -> 18
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
+               "Heal Counter",
+               () -> VoidCyanClient.isHealCounterEnabled,
+               () -> VoidCyanClient.healCounterX,
+               () -> VoidCyanClient.healCounterY,
+               () -> VoidCyanClient.healCounterScale,
+               x -> VoidCyanClient.healCounterX = x,
+               y -> VoidCyanClient.healCounterY = y,
+               s -> VoidCyanClient.healCounterScale = s,
+               () -> 70,
+               () -> 20
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
+               "Supplies HUD",
+               () -> com.voidcyan.client.module.SuppliesHud.enabled,
+               () -> com.voidcyan.client.module.SuppliesHud.x,
+               () -> com.voidcyan.client.module.SuppliesHud.y,
+               () -> com.voidcyan.client.module.SuppliesHud.scale,
+               x -> com.voidcyan.client.module.SuppliesHud.x = x,
+               y -> com.voidcyan.client.module.SuppliesHud.y = y,
+               s -> com.voidcyan.client.module.SuppliesHud.scale = s,
+               () -> com.voidcyan.client.module.SuppliesHud.lastW,
+               () -> com.voidcyan.client.module.SuppliesHud.lastH
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
+               "Elytra HUD",
+               () -> com.voidcyan.client.module.ElytraHud.enabled,
+               () -> com.voidcyan.client.module.ElytraHud.x,
+               () -> com.voidcyan.client.module.ElytraHud.y,
+               () -> com.voidcyan.client.module.ElytraHud.scale,
+               x -> com.voidcyan.client.module.ElytraHud.x = x,
+               y -> com.voidcyan.client.module.ElytraHud.y = y,
+               s -> com.voidcyan.client.module.ElytraHud.scale = s,
+               () -> com.voidcyan.client.module.ElytraHud.lastW,
+               () -> com.voidcyan.client.module.ElytraHud.lastH
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
+               "Shield Timer",
+               () -> com.voidcyan.client.module.ShieldTimer.enabled,
+               () -> com.voidcyan.client.module.ShieldTimer.x,
+               () -> com.voidcyan.client.module.ShieldTimer.y,
+               () -> com.voidcyan.client.module.ShieldTimer.scale,
+               x -> com.voidcyan.client.module.ShieldTimer.x = x,
+               y -> com.voidcyan.client.module.ShieldTimer.y = y,
+               s -> com.voidcyan.client.module.ShieldTimer.scale = s,
+               () -> com.voidcyan.client.module.ShieldTimer.lastW,
+               () -> com.voidcyan.client.module.ShieldTimer.lastH
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
+               "Kill Feed",
+               () -> com.voidcyan.client.module.KillFeed.enabled,
+               () -> com.voidcyan.client.module.KillFeed.x,
+               () -> com.voidcyan.client.module.KillFeed.y,
+               () -> com.voidcyan.client.module.KillFeed.scale,
+               x -> com.voidcyan.client.module.KillFeed.x = x,
+               y -> com.voidcyan.client.module.KillFeed.y = y,
+               s -> com.voidcyan.client.module.KillFeed.scale = s,
+               () -> com.voidcyan.client.module.KillFeed.lastW,
+               () -> com.voidcyan.client.module.KillFeed.lastH
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
+               "Kill Streak",
+               () -> com.voidcyan.client.module.KillStreak.enabled,
+               () -> com.voidcyan.client.module.KillStreak.x,
+               () -> com.voidcyan.client.module.KillStreak.y,
+               () -> com.voidcyan.client.module.KillStreak.scale,
+               x -> com.voidcyan.client.module.KillStreak.x = x,
+               y -> com.voidcyan.client.module.KillStreak.y = y,
+               s -> com.voidcyan.client.module.KillStreak.scale = s,
+               () -> com.voidcyan.client.module.KillStreak.lastW,
+               () -> com.voidcyan.client.module.KillStreak.lastH
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
                "Biome Display",
                () -> VoidCyanClient.isBiomeDisplayEnabled,
                () -> VoidCyanClient.biomeDisplayX,
@@ -604,6 +753,51 @@ public class EditHudScreen extends Screen {
                s -> VoidCyanClient.biomeDisplayScale = s,
                () -> 100,
                () -> 20
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
+               "Donut Regions",
+               () -> VoidCyanClient.isDonutRegionsEnabled,
+               () -> VoidCyanClient.donutRegionsX,
+               () -> VoidCyanClient.donutRegionsY,
+               () -> VoidCyanClient.donutRegionsScale,
+               x -> VoidCyanClient.donutRegionsX = x,
+               y -> VoidCyanClient.donutRegionsY = y,
+               s -> VoidCyanClient.donutRegionsScale = s,
+               () -> com.voidcyan.client.module.DonutRegionsHud.getWidth(),
+               () -> com.voidcyan.client.module.DonutRegionsHud.getHeight()
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
+               "Minimap",
+               () -> com.voidcyan.client.module.Minimap.enabled,
+               () -> com.voidcyan.client.module.Minimap.resolvedX(),
+               () -> com.voidcyan.client.module.Minimap.y,
+               () -> com.voidcyan.client.module.Minimap.scale,
+               x -> com.voidcyan.client.module.Minimap.x = x,
+               y -> com.voidcyan.client.module.Minimap.y = y,
+               s -> com.voidcyan.client.module.Minimap.scale = s,
+               () -> com.voidcyan.client.module.Minimap.width(),
+               () -> com.voidcyan.client.module.Minimap.height()
+            )
+         );
+      this.hudElements
+         .add(
+            new ClickGuiScreen.HudElement(
+               "Now Playing",
+               () -> com.voidcyan.client.module.NowPlaying.enabled,
+               () -> com.voidcyan.client.module.NowPlaying.x,
+               () -> com.voidcyan.client.module.NowPlaying.y,
+               () -> com.voidcyan.client.module.NowPlaying.scale,
+               x -> com.voidcyan.client.module.NowPlaying.x = x,
+               y -> com.voidcyan.client.module.NowPlaying.y = y,
+               s -> com.voidcyan.client.module.NowPlaying.scale = s,
+               () -> com.voidcyan.client.module.NowPlaying.width(),
+               () -> com.voidcyan.client.module.NowPlaying.height()
             )
          );
       this.hudElements
@@ -696,6 +890,35 @@ public class EditHudScreen extends Screen {
                () -> 60
             )
          );
+      // Panels of the 28-module batch (com.voidcyan.client.more)
+      for (com.voidcyan.client.more.Pos p : com.voidcyan.client.more.MoreModules.positions()) {
+         this.hudElements
+            .add(
+               new ClickGuiScreen.HudElement(
+                  p.name, () -> com.voidcyan.client.more.MoreModules.on[p.module], p::x, p::y, p::scale, p::setX, p::setY, p::setScale, p::width, p::height
+               )
+            );
+      }
+   }
+
+   /** Elements the HUD already draws for real while the editor is open (besides HudPreview's). */
+   private static final java.util.Set<String> LIVE = java.util.Set.of("Target HUD", "Enemy Info", "MMO Armor Display", "Mouse Strokes");
+
+   private static List<ClickGuiScreen.HudElement> shared;
+
+   /** One of the editor's HUD elements by name (for its size), for previews outside the editor; null if there is none. */
+   /** Every HUD element the editor knows (live position, size and on/off), e.g. to find an empty spot for a new panel. */
+   public static List<ClickGuiScreen.HudElement> elements() {
+      if (shared == null) shared = new EditHudScreen(null).hudElements;
+      return shared;
+   }
+
+   public static ClickGuiScreen.HudElement element(String name) {
+      if (shared == null) shared = new EditHudScreen(null).hudElements;
+      for (ClickGuiScreen.HudElement e : shared) {
+         if (e.name.equals(name)) return e;
+      }
+      return null;
    }
 
    protected void init() {
@@ -804,8 +1027,14 @@ public class EditHudScreen extends Screen {
                int hHeight = el.getHeight.get();
                int scaledWidth = Math.max(10, (int)(hWidth * hScale));
                int scaledHeight = Math.max(10, (int)(hHeight * hScale));
-               int borderAlpha = (int)(255.0F * progress);
-               int fillAlpha = (int)(64.0F * progress);
+               // Elements that show their real look here get a light frame and their name only while hovered or moved;
+               // the rest stay a tinted box with the name in it
+               HudPreview.drawInEditor(context, el.name, hX, hY, hScale);
+               boolean live = HudPreview.liveInEditor(el.name) || LIVE.contains(el.name) || com.voidcyan.client.more.MoreModules.liveInEditor(el.name);
+               boolean hot = el == this.draggingElement || el == this.resizingElement
+                  || scaledMouseX >= hX && scaledMouseX < hX + scaledWidth && scaledMouseY >= hY && scaledMouseY < hY + scaledHeight;
+               int borderAlpha = (int)((live && !hot ? 90.0F : 255.0F) * progress);
+               int fillAlpha = (int)((live ? (hot ? 28.0F : 0.0F) : 64.0F) * progress);
                int borderColor = borderAlpha << 24 | VoidCyanClient.getPrimaryColor() & 16777215;
                context.fill(hX, hY, hX + scaledWidth, hY + 1, borderColor);
                context.fill(hX, hY + scaledHeight - 1, hX + scaledWidth, hY + scaledHeight, borderColor);
@@ -816,8 +1045,8 @@ public class EditHudScreen extends Screen {
                   MouseStrokesRenderer.renderAt(context, hX, hY, scaledMouseX, scaledMouseY, this.width, this.height);
                }
 
-               int dotSize = 4;
-               int dotAlpha = (int)((enabled ? 255 : 68) * progress);
+               int dotSize = live && !hot ? 3 : 4;
+               int dotAlpha = (int)((live && !hot ? 150 : 255) * progress);
                context.fill(hX - dotSize, hY - dotSize, hX + dotSize, hY + dotSize, dotAlpha << 24 | 16777215);
                context.fill(hX + scaledWidth - dotSize, hY - dotSize, hX + scaledWidth + dotSize, hY + dotSize, dotAlpha << 24 | 16777215);
                context.fill(hX - dotSize, hY + scaledHeight - dotSize, hX + dotSize, hY + scaledHeight + dotSize, dotAlpha << 24 | 16777215);
@@ -833,13 +1062,23 @@ public class EditHudScreen extends Screen {
                }
 
                int labelColor = textAlpha << 24 | VoidCyanClient.getPrimaryColor() & 16777215;
-               context.drawTextWithShadow(
-                  this.textRenderer,
-                  Text.literal((String)label),
-                  hX + scaledWidth / 2 - this.textRenderer.getWidth((String)label) / 2,
-                  hY + scaledHeight / 2 - 4,
-                  labelColor
-               );
+               if (!live) {
+                  context.drawTextWithShadow(
+                     this.textRenderer,
+                     Text.literal((String)label),
+                     hX + scaledWidth / 2 - this.textRenderer.getWidth((String)label) / 2,
+                     hY + scaledHeight / 2 - 4,
+                     labelColor
+                  );
+               } else if (hot) {
+                  // Name tag above the element (below it when there's no room)
+                  String name = el.name;
+                  int tw = this.textRenderer.getWidth(name) + 8;
+                  int tx = Math.max(2, Math.min(hX + scaledWidth / 2 - tw / 2, this.width - tw - 2));
+                  int ty = hY - 15 >= 2 ? hY - 15 : hY + scaledHeight + 3;
+                  com.voidcyan.client.module.HudPaint.rect(context, tx, ty, tw, 12, 4, (int)(220 * progress) << 24 | 0x101018);
+                  context.drawTextWithShadow(this.textRenderer, Text.literal(name), tx + 4, ty + 2, labelColor);
+               }
             }
          }
 
@@ -925,6 +1164,8 @@ public class EditHudScreen extends Screen {
          VoidCyanClient.openMainGui(this.client, this);
 
          return true;
+      } else if (click.button() == 1 && this.openSettingsAt(mouseX, mouseY)) {
+         return true;
       } else {
          for (int i = this.hudElements.size() - 1; i >= 0; i--) {
             ClickGuiScreen.HudElement el = this.hudElements.get(i);
@@ -991,6 +1232,24 @@ public class EditHudScreen extends Screen {
             return super.mouseClicked(click, doubled);
          }
       }
+   }
+
+   /** Right-click on a HUD element opens its settings; closing them comes back here. */
+   private boolean openSettingsAt(double mouseX, double mouseY) {
+      for (int i = this.hudElements.size() - 1; i >= 0; i--) {
+         ClickGuiScreen.HudElement el = this.hudElements.get(i);
+         if (!el.isEnabled.get()) continue;
+         int hX = el.getX.get(), hY = el.getY.get();
+         float s = el.getScale.get();
+         int w = (int)(el.getWidth.get().intValue() * s), h = (int)(el.getHeight.get().intValue() * s);
+         if (mouseX >= hX && mouseX <= hX + w && mouseY >= hY && mouseY <= hY + h) {
+            BaseSettingsScreen.nextParent = this;
+            boolean opened = DropdownGuiScreen.openSettingsFor(el.name);
+            BaseSettingsScreen.nextParent = null;
+            return opened;
+         }
+      }
+      return false;
    }
 
    private boolean isHoveringAnyDot(double mouseX, double mouseY, int hX, int hY, int w, int h, int dotSize) {

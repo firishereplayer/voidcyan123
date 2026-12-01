@@ -10,6 +10,6 @@ public class TransparentShieldSettingsScreen extends BaseSettingsScreen {
 
    @Override
    protected void buildSettings() {
-      this.addIntSlider("Opacity %", 5, 100, () -> VoidCyanClient.transparentShieldOpacity, val -> VoidCyanClient.transparentShieldOpacity = val);
+      this.addTransparency("Transparency %", 5, 100, () -> VoidCyanClient.transparentShieldOpacity, val -> VoidCyanClient.transparentShieldOpacity = val);
    }
 }

@@ -40,6 +40,10 @@ public class DropPreventionManager {
       }
    }
 
+   public static boolean isActive() {
+      return VoidCyanClient.isDropPreventionEnabled;
+   }
+
    public static boolean shouldPreventDrop(ItemStack stack) {
       if (!VoidCyanClient.isDropPreventionEnabled) {
          return false;

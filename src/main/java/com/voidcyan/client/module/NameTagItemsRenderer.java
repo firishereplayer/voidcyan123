@@ -26,7 +26,10 @@ public class NameTagItemsRenderer {
     private static final long TOTEM_POP_FLASH_DURATION_MS = 3000L;
 
     public static void recordTotemPop(UUID uuid) {
-        totemPopTimes.put(uuid, System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        // Only the last few seconds matter; drop old entries so the map can't grow all session
+        totemPopTimes.values().removeIf(t -> now - t > TOTEM_POP_FLASH_DURATION_MS);
+        totemPopTimes.put(uuid, now);
     }
 
     public static boolean hasRecentTotemPop(UUID uuid) {

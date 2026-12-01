@@ -5,11 +5,9 @@ import com.voidcyan.client.screen.ColorPickerModal;
 import com.voidcyan.client.util.GuiScaleManager;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -30,13 +28,26 @@ public class DropdownGuiScreen extends Screen {
    private static final String[] TABS = new String[]{
       "Modules", "Screenshots", "Backgrounds", "Settings", "Friends", "Config", "Statistics", "Notes", "Calculator"
    };
-   private static final Identifier[] TAB_ICONS = java.util.stream.Stream.of(
-      "modules", "screenshots", "backgrounds", "global", "friends", "config", "stats", "stats", "global", "modules"
-   ).map(name -> Identifier.of("voidcyan", "textures/gui/icons/" + name + ".png")).toArray(Identifier[]::new);
+private static final int[] TAB_ICONS = {
+      VcIcons.CUBES, VcIcons.CAMERA, VcIcons.BRUSH, VcIcons.GEAR, VcIcons.PEOPLE, VcIcons.BOXES, VcIcons.CHART, VcIcons.NOTES, VcIcons.CALC
+   };
    private float[] rowAnims = new float[0];
    private final float[] tabHoverProgress = new float[TABS.length];
 
    /** Module groups (by category name, without the GUI-settings group) for the Orbit profile; parent screens of their settings pages route back to the active main GUI. */
+   /** Opens the settings page of the module with this name (any category); false if there is none. */
+   public static boolean openSettingsFor(String name) {
+      for (List<DropdownGuiScreen.Module> list : orbitCategories().values()) {
+         for (DropdownGuiScreen.Module m : list) {
+            if (m.name.equalsIgnoreCase(name) && m.openSettings != null) {
+               m.openSettings.run();
+               return true;
+            }
+         }
+      }
+      return false;
+   }
+
    public static java.util.Map<String, List<DropdownGuiScreen.Module>> orbitCategories() {
       DropdownGuiScreen router = new DropdownGuiScreen() {
          @Override
@@ -146,6 +157,15 @@ public class DropdownGuiScreen extends Screen {
       hud.modules
          .add(
             new DropdownGuiScreen.Module(
+               "Dynamic Island",
+               () -> com.voidcyan.client.module.IslandHud.enabled = !com.voidcyan.client.module.IslandHud.enabled,
+               () -> com.voidcyan.client.module.IslandHud.enabled,
+               () -> c.setScreen(new IslandSettingsScreen(this))
+            )
+         );
+      hud.modules
+         .add(
+            new DropdownGuiScreen.Module(
                "Watermark",
                () -> VoidCyanClient.isWatermarkEnabled = !VoidCyanClient.isWatermarkEnabled,
                () -> VoidCyanClient.isWatermarkEnabled,
@@ -191,6 +211,15 @@ public class DropdownGuiScreen extends Screen {
       hud.modules
          .add(
             new DropdownGuiScreen.Module(
+               "HUD Animations",
+               () -> com.voidcyan.client.module.HudAnim.enabled = !com.voidcyan.client.module.HudAnim.enabled,
+               () -> com.voidcyan.client.module.HudAnim.enabled,
+               () -> c.setScreen(new HudAnimSettingsScreen(this))
+            )
+         );
+      hud.modules
+         .add(
+            new DropdownGuiScreen.Module(
                "Shulker Preview",
                () -> VoidCyanClient.isShulkerPreviewEnabled = !VoidCyanClient.isShulkerPreviewEnabled,
                () -> VoidCyanClient.isShulkerPreviewEnabled,
@@ -204,15 +233,6 @@ public class DropdownGuiScreen extends Screen {
                () -> VoidCyanClient.isChatModuleEnabled = !VoidCyanClient.isChatModuleEnabled,
                () -> VoidCyanClient.isChatModuleEnabled,
                () -> c.setScreen(new ChatSettingsScreen(this))
-            )
-         );
-      hud.modules
-         .add(
-            new DropdownGuiScreen.Module(
-               "Persistent Chat",
-               () -> VoidCyanClient.isChatPersistEnabled = !VoidCyanClient.isChatPersistEnabled,
-               () -> VoidCyanClient.isChatPersistEnabled,
-               null
             )
          );
       hud.modules
@@ -274,6 +294,15 @@ public class DropdownGuiScreen extends Screen {
       combat.modules
          .add(
             new DropdownGuiScreen.Module(
+               "Kill Effects",
+               () -> com.voidcyan.client.module.KillEffects.enabled = !com.voidcyan.client.module.KillEffects.enabled,
+               () -> com.voidcyan.client.module.KillEffects.enabled,
+               () -> c.setScreen(new KillEffectsSettingsScreen(this))
+            )
+         );
+      combat.modules
+         .add(
+            new DropdownGuiScreen.Module(
                   "Hit Color",
                   () -> VoidCyanClient.isHitColorEnabled = !VoidCyanClient.isHitColorEnabled,
                   () -> VoidCyanClient.isHitColorEnabled,
@@ -292,7 +321,7 @@ public class DropdownGuiScreen extends Screen {
       combat.modules
          .add(
             new DropdownGuiScreen.Module(
-               "Attack Indicator (3D)",
+               "Attack Aura (3D)",
                () -> VoidCyanClient.attackIndicatorEnabled = !VoidCyanClient.attackIndicatorEnabled,
                () -> VoidCyanClient.attackIndicatorEnabled,
                () -> c.setScreen(new TargetIndicatorSettingsScreen(this))
@@ -318,6 +347,15 @@ public class DropdownGuiScreen extends Screen {
          );
       mods.add(combat);
       DropdownGuiScreen.Category visual = new DropdownGuiScreen.Category("Visual", 0, 0);
+      visual.modules
+         .add(
+            new DropdownGuiScreen.Module(
+               "Hotbar Keys",
+               () -> VoidCyanClient.isHotbarKeysEnabled = !VoidCyanClient.isHotbarKeysEnabled,
+               () -> VoidCyanClient.isHotbarKeysEnabled,
+               () -> c.setScreen(new HotbarKeysSettingsScreen(this))
+            )
+         );
       visual.modules
          .add(
             new DropdownGuiScreen.Module(
@@ -363,6 +401,51 @@ public class DropdownGuiScreen extends Screen {
                () -> c.setScreen(new FullbrightSettingsScreen(this))
             )
          );
+      visual.modules
+         .add(
+            new DropdownGuiScreen.Module(
+               "Drugs",
+               () -> com.voidcyan.client.module.Drugs.enabled = !com.voidcyan.client.module.Drugs.enabled,
+               () -> com.voidcyan.client.module.Drugs.enabled,
+               () -> c.setScreen(new DrugsSettingsScreen(this))
+            )
+         );
+      visual.modules
+         .add(
+            new DropdownGuiScreen.Module(
+               "Custom Sky",
+               () -> com.voidcyan.client.module.CustomSky.enabled = !com.voidcyan.client.module.CustomSky.enabled,
+               () -> com.voidcyan.client.module.CustomSky.enabled,
+               () -> c.setScreen(new CustomSkySettingsScreen(this))
+            )
+         );
+      visual.modules
+         .add(
+            new DropdownGuiScreen.Module(
+               "Meteor Shower",
+               () -> com.voidcyan.client.module.CustomSky.meteors = !com.voidcyan.client.module.CustomSky.meteors,
+               () -> com.voidcyan.client.module.CustomSky.meteors,
+               () -> c.setScreen(new MeteorShowerSettingsScreen(this))
+            )
+         );
+      visual.modules
+         .add(
+            new DropdownGuiScreen.Module(
+               "Minimap",
+               () -> com.voidcyan.client.module.Minimap.enabled = !com.voidcyan.client.module.Minimap.enabled,
+               () -> com.voidcyan.client.module.Minimap.enabled,
+               () -> c.setScreen(new MinimapSettingsScreen(this))
+            )
+         );
+      visual.modules
+         .add(
+            new DropdownGuiScreen.Module(
+               "Now Playing",
+               () -> com.voidcyan.client.module.NowPlaying.enabled = !com.voidcyan.client.module.NowPlaying.enabled,
+               () -> com.voidcyan.client.module.NowPlaying.enabled,
+               () -> c.setScreen(new NowPlayingSettingsScreen(this))
+            )
+         );
       mods.add(visual);
       DropdownGuiScreen.Category player = new DropdownGuiScreen.Category("Player", 0, 0);
       player.modules
@@ -375,6 +458,18 @@ public class DropdownGuiScreen extends Screen {
             )
          );
       player.modules.add(new DropdownGuiScreen.Module("Zoom", () -> {}, () -> false, () -> c.setScreen(new ZoomSettingsScreen(this))));
+      // The 28-module batch (com.voidcyan.client.more)
+      for (int i = 0; i < com.voidcyan.client.more.MoreModules.NAMES.length; i++) {
+         final int k = i;
+         DropdownGuiScreen.Category into = switch (com.voidcyan.client.more.MoreModules.dropdownCategory(k)) {
+            case "Combat" -> combat;
+            case "Visual" -> visual;
+            case "Player" -> player;
+            default -> hud;
+         };
+         into.modules.add(new DropdownGuiScreen.Module(com.voidcyan.client.more.MoreModules.NAMES[k], () -> com.voidcyan.client.more.MoreModules.toggle(k),
+            () -> com.voidcyan.client.more.MoreModules.on[k], () -> c.setScreen(new com.voidcyan.client.more.MoreModulesScreen(this, k))));
+      }
       mods.add(player);
       DropdownGuiScreen.Category settings = new DropdownGuiScreen.Category("Settings", 0, 0);
       settings.modules.add(new DropdownGuiScreen.Module("Switch to Square GUI", () -> {
@@ -382,6 +477,11 @@ public class DropdownGuiScreen extends Screen {
          VoidCyanClient.saveConfig();
          MinecraftClient.getInstance().setScreen(new ClickGuiScreen(null));
       }, () -> false, null));
+      settings.modules.add(new DropdownGuiScreen.Module("Main Menu", () -> {
+         com.voidcyan.client.menu.MainMenuConfig.ensureLoaded();
+         com.voidcyan.client.menu.MainMenuConfig.enabled = !com.voidcyan.client.menu.MainMenuConfig.enabled;
+         com.voidcyan.client.menu.MainMenuConfig.save();
+      }, com.voidcyan.client.menu.MainMenu::active, () -> c.setScreen(new com.voidcyan.client.menu.MainMenuSettingsScreen(this))));
       mods.add(settings);
       int curX = margin;
       int curY = 56;
@@ -690,9 +790,8 @@ public class DropdownGuiScreen extends Screen {
          }
 
          int labelColor = (int)(textAlpha * 255.0F) << 24 | 16777215;
-         Identifier iconTex = TAB_ICONS[i];
          int iconY = tabY + (tabH - 12) / 2;
-         ctx.drawTexturedQuad(iconTex, tabX + 8, iconY, tabX + 20, iconY + 12, 0.0F, 1.0F, 0.0F, 1.0F);
+         VcIcons.draw(ctx, TAB_ICONS[i], tabX + 8, iconY, 12, labelColor);
          int textY = tabY + (tabH - 8) / 2;
          ctx.drawTextWithShadow(this.textRenderer, Text.literal(TABS[i]), tabX + 24, textY, labelColor);
          tabY += tabSpacing;
@@ -919,6 +1018,7 @@ public class DropdownGuiScreen extends Screen {
                         VoidCyanClient.showSafeModeBlockedNotification(modx.name);
                      } else {
                         modx.toggle.run();
+                        com.voidcyan.client.module.IslandHud.moduleToggled(modx.name, modx.enabled.getAsBoolean());
                      }
 
                      VoidCyanClient.saveConfig();
@@ -1276,8 +1376,8 @@ public class DropdownGuiScreen extends Screen {
          int typeY = guiScaleY + 30;
          boolean typeHovered = mouseX >= x + 12 && mouseX <= x + 12 + 250 && mouseY >= typeY && mouseY <= typeY + 16;
          ctx.fill(x + 12, typeY, x + 12 + 250, typeY + 16, typeHovered ? -13421773 : -14540254);
-         String typeLabel = "GUI Type: " + (new String[]{"Square", "Cool", "Orbit"}[VoidCyanClient.guiType]);
-         ctx.drawTextWithShadow(c.textRenderer, Text.literal(typeLabel), x + 16, typeY + 4, -1);
+         GuiTypeDropdown.setButton(x + 12, typeY, 250, 16);
+         ctx.drawTextWithShadow(c.textRenderer, Text.literal(GuiTypeDropdown.label()), x + 16, typeY + 4, -1);
          int safeY = typeY + 26;
          boolean safeHovered = mouseX >= x + 12 && mouseX <= x + 12 + 250 && mouseY >= safeY && mouseY <= safeY + 16;
          ctx.fill(x + 12, safeY, x + 12 + 250, safeY + 16, safeHovered ? -13421773 : -14540254);
@@ -1322,6 +1422,7 @@ public class DropdownGuiScreen extends Screen {
          btnY += 25;
          this.renderButton(ctx, mouseX, mouseY, x + 12, btnY, 250, 20, "Warnings Settings ->");
          this.maxScroll = Math.max(0, btnY + 56 - offY - (MinecraftClient.getInstance().currentScreen.height - y));
+         GuiTypeDropdown.renderList(ctx, c.textRenderer, mouseX, mouseY, VoidCyanClient.getPrimaryColor());
          ctx.disableScissor();
       }
 
@@ -1362,6 +1463,7 @@ public class DropdownGuiScreen extends Screen {
 
       @Override
       public boolean mouseClicked(double mx, double my, int btn, int x, int y, int w) {
+         if (GuiTypeDropdown.handleClick(mx, my)) return true;
          int offY = y - this.scrollY;
 
          // 1. RGB Mode Toggle
@@ -1455,10 +1557,7 @@ public class DropdownGuiScreen extends Screen {
 
          int typeY = guiScaleY + 30;
          if (mx >= x + 12 && mx <= x + 12 + 250 && my >= typeY && my <= typeY + 16) {
-            VoidCyanClient.guiType = (VoidCyanClient.guiType + 1) % 3;
-            VoidCyanClient.saveConfig();
-            VoidCyanClient.openMainGui(MinecraftClient.getInstance(), null);
-
+            GuiTypeDropdown.toggle();
             return true;
          }
 
@@ -1601,7 +1700,6 @@ public class DropdownGuiScreen extends Screen {
    }
 
    private static class StatsRenderer implements DropdownGuiScreen.CustomWindowRenderer {
-      private final Set<Integer> expandedStreaks = new HashSet<>();
       private int scrollY = 0;
       private int maxScroll = 0;
 

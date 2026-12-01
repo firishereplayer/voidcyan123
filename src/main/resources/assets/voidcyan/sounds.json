@@ -6,5 +6,9 @@
         "stream": false
       }
     ]
-  }
+  },
+  "click_mouse": { "sounds": [{ "name": "voidcyan:click_mouse", "stream": false }] },
+  "click_select": { "sounds": [{ "name": "voidcyan:click_select", "stream": false }] },
+  "click_ui": { "sounds": [{ "name": "voidcyan:click_ui", "stream": false }] },
+  "click_bubble": { "sounds": [{ "name": "voidcyan:click_bubble", "stream": false }] }
 }

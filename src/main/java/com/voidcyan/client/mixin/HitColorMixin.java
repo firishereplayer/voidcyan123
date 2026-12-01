@@ -22,31 +22,10 @@ public class HitColorMixin {
       if (state instanceof EntityRenderStateAccessor accessor) {
          int id = accessor.voidcyan$getEntityId();
          if (id != -1) {
-            boolean appliedCustom = false;
-            if (VoidCyanClient.shouldApplyTotemPopColor(id)) {
-               VoidCyanClient.writeTotemPopColorToTexture();
-               int u = OverlayTexture.getU(whiteOverlayProgress);
-               cir.setReturnValue(OverlayTexture.packUv(u, 3));
-               appliedCustom = true;
-            } else if (VoidCyanClient.shouldApplyDamageColor(id)) {
-               VoidCyanClient.writeDamageColorToTexture();
-               int u = OverlayTexture.getU(whiteOverlayProgress);
-               cir.setReturnValue(OverlayTexture.packUv(u, 3));
-               appliedCustom = true;
-            } else if (VoidCyanClient.shouldApplyHitColor(id)) {
-               VoidCyanClient.writeHitColorToTexture();
-               int u = OverlayTexture.getU(whiteOverlayProgress);
-               cir.setReturnValue(OverlayTexture.packUv(u, 3));
-               appliedCustom = true;
-            }
-
-            if (!appliedCustom) {
-               int currentUv = (Integer)cir.getReturnValue();
-               int v = currentUv & 65535;
-               if (v == 3) {
-                  VoidCyanClient.writeVanillaRedToTexture();
-               }
-            }
+            // Totem pop / damage / hit flash / Hurt Time colors each have their own overlay row (see VoidCyanClient)
+            boolean hurt = (cir.getReturnValue() >> 16 & 65535) == OverlayTexture.getV(true);
+            int row = VoidCyanClient.overlayRowFor(id, hurt, false, false);
+            if (row >= 0) cir.setReturnValue(OverlayTexture.packUv(OverlayTexture.getU(whiteOverlayProgress), row));
          }
       }
    }
